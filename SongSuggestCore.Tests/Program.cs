@@ -148,6 +148,35 @@ try
     core.BeatLeaderData.Commit(datasetSongs, players, datasetRatings, 123);
     Check(new BeatLeaderDataset(core).Load(), "Manifest round trip");
     string manifestPath = Path.Combine(root, "BeatLeaderDataset.meta");
+    string dataRoot = Path.Combine(root, "BeatLeaderData");
+    string previousGeneration = Path.Combine(dataRoot, core.BeatLeaderData.Manifest.Generation);
+    string orphan = Path.Combine(dataRoot, Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(orphan);
+    File.WriteAllText(Path.Combine(orphan, "partial.tmp"), "incomplete");
+    string unrelated = Path.Combine(dataRoot, "notes");
+    Directory.CreateDirectory(unrelated);
+    File.WriteAllText(Path.Combine(unrelated, "keep.txt"), "keep");
+    string nested = Path.Combine(dataRoot, Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(nested, "unknown-subdirectory"));
+    File.Move(manifestPath, manifestPath + ".test-backup");
+    Directory.CreateDirectory(manifestPath);
+    try
+    {
+        Throws(() => core.BeatLeaderData.Commit(datasetSongs, players, datasetRatings, 123), "Manifest write failure accepted");
+        Check(Directory.Exists(previousGeneration) && Directory.Exists(orphan), "Failed commit removed previous data");
+    }
+    finally
+    {
+        Directory.Delete(manifestPath);
+        File.Move(manifestPath + ".test-backup", manifestPath);
+    }
+    core.BeatLeaderData.Commit(datasetSongs, players, datasetRatings, 123);
+    Check(!Directory.Exists(previousGeneration) && !Directory.Exists(orphan), "Successful commit did not remove obsolete generations");
+    Check(Directory.Exists(Path.Combine(dataRoot, core.BeatLeaderData.Manifest.Generation)) && new BeatLeaderDataset(core).Load(),
+        "Generation cleanup damaged active data");
+    Check(File.ReadAllText(Path.Combine(unrelated, "keep.txt")) == "keep" && Directory.Exists(nested),
+        "Generation cleanup traversed unknown directories");
+    Check(Directory.GetDirectories(dataRoot).Length == 3, "Failed commit left an orphan after subsequent successful cleanup");
     string currentManifest = File.ReadAllText(manifestPath);
     var legacyManifest = JObject.Parse(currentManifest);
     legacyManifest["PpModelVersion"] = "ppv4-2026-10-27";
@@ -343,9 +372,8 @@ try
     core.EnsureBeatLeaderCache();
     Check(transport.PageCalls > recoveryPages && new BeatLeaderDataset(core).Load() &&
         core.BeatLeaderData.Manifest.Generation != beforeCorruption.Generation, "BL cache was not rebuilt with an unchanged server revision");
-    foreach (string name in beforeCorruption.Hashes.Keys)
-        Check(File.ReadAllBytes(Path.Combine(root, "BeatLeaderData", beforeCorruption.Generation, name)).All(b => b == 0),
-            "BL recovery overwrote the damaged generation");
+    Check(!Directory.Exists(Path.Combine(root, "BeatLeaderData", beforeCorruption.Generation)),
+        "BL recovery retained the unused damaged generation");
     var manifest = core.BeatLeaderData.Manifest;
     File.AppendAllText(Path.Combine(root, "BeatLeaderData", manifest.Generation, "BeatLeaderMapRatings.json"), " ");
     Check(!new BeatLeaderDataset(core).Load(), "Hash mismatch accepted");

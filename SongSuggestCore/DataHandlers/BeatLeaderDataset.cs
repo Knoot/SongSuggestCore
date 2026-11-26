@@ -182,6 +182,11 @@ namespace Data
         {
             if (revision <= 0) throw new ArgumentOutOfRangeException(nameof(revision));
             Validate(songs, players, ratings);
+            string[] obsoleteDirectories;
+            string dataRoot = Path.GetFullPath(Path.Combine(Root, "BeatLeaderData"));
+            try { obsoleteDirectories = Directory.Exists(dataRoot) ? Directory.GetDirectories(dataRoot) : Array.Empty<string>(); }
+            catch (IOException ex) { core.log?.WriteLine("Cannot list old BeatLeader datasets: " + ex.Message); obsoleteDirectories = Array.Empty<string>(); }
+            catch (UnauthorizedAccessException ex) { core.log?.WriteLine("Cannot list old BeatLeader datasets: " + ex.Message); obsoleteDirectories = Array.Empty<string>(); }
             string generation = Guid.NewGuid().ToString("N"), dir = Path.Combine(Root, "BeatLeaderData", generation);
             Directory.CreateDirectory(dir);
             var files = new Dictionary<string, string> {
@@ -199,6 +204,36 @@ namespace Data
             // Immutable generations keep the old complete set usable until this single pointer changes.
             AtomicWrite(Path.Combine(Root, "BeatLeaderDataset.meta"), JsonConvert.SerializeObject(manifest));
             Manifest = manifest; Songs = songs; Players = players; Ratings = ratings;
+            var verification = new BeatLeaderDataset(core);
+            if (!verification.Load() || verification.Manifest.Generation != generation)
+                throw new IOException("Saved BeatLeader dataset could not be verified; old generations were preserved.");
+            CleanupObsoleteGenerations(dataRoot, obsoleteDirectories, generation);
+        }
+
+        private void CleanupObsoleteGenerations(string dataRoot, string[] directories, string currentGeneration)
+        {
+            foreach (string directory in directories)
+            {
+                try
+                {
+                    // Only flat, owned GUID directories are eligible; never traverse links or unknown subdirectories.
+                    string path = Path.GetFullPath(directory);
+                    string name = Path.GetFileName(path);
+                    if (!Guid.TryParseExact(name, "N", out _) || name == currentGeneration ||
+                        !string.Equals(Path.GetDirectoryName(path), dataRoot, StringComparison.OrdinalIgnoreCase) ||
+                        (File.GetAttributes(dataRoot) & FileAttributes.ReparsePoint) != 0 ||
+                        (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                    var active = JsonConvert.DeserializeObject<BeatLeaderDatasetManifest>(File.ReadAllText(Path.Combine(Root, "BeatLeaderDataset.meta")));
+                    if (active?.Generation != currentGeneration) return;
+                    if (Directory.GetDirectories(path).Length != 0 || Directory.GetFiles(path).Any(file =>
+                        (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)) continue;
+                    Directory.Delete(path, true);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+                {
+                    core.log?.WriteLine("Cannot remove old BeatLeader dataset " + directory + ": " + ex.Message);
+                }
+            }
         }
 
         private static void Validate(List<SongSuggestSong> songs, List<Top10kPlayer> players, Dictionary<string, BeatLeaderMapRating> ratings)
