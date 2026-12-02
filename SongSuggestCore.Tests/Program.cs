@@ -329,11 +329,45 @@ try
     core.BeatLeaderData.Refresh();
     Check(transport.PageCalls == calls, "Unchanged dataset redownloaded map metadata");
 
-    SongSuggest.MainInstance = null;
-    var runtime = new SongSuggest(new CoreSettings { FilePathSettings = new FilePathSettings(root), UserID = "-1",
-        UseBeatLeaderLeaderboard = true, UpdateBeatLeaderLeaderboard = false, FilterScoreSaberBiasInBeatLeader = false,
+    SongSuggest StartRuntime(bool filterBias = false)
+    {
+        SongSuggest.MainInstance = null;
+        return new SongSuggest(new CoreSettings { FilePathSettings = new FilePathSettings(root), UserID = "-1",
+        UseBeatLeaderLeaderboard = true, UpdateBeatLeaderLeaderboard = false, FilterScoreSaberBiasInBeatLeader = filterBias,
         UseScoreSaberLeaderboard = false, UpdateScoreSaberLeaderboard = false, UseAccSaberLeaderboard = false,
         UpdateAccSaberLeaderboard = false, ValidateCacheFilesOnInitialize = false });
+    }
+    var runtime = StartRuntime();
+    string boardPath = Path.Combine(runtime.fileHandler.filePathSettings.leaderboardPath, "BeatLeaderLeaderboard.json");
+    string boardMetaPath = Path.Combine(runtime.fileHandler.filePathSettings.leaderboardPath, "BeatLeaderLeaderboardCache.meta");
+    string expectedBoard = File.ReadAllText(boardPath);
+    var oldWriteTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    File.SetLastWriteTimeUtc(boardPath, oldWriteTime);
+    runtime = StartRuntime();
+    Check(File.GetLastWriteTimeUtc(boardPath) == oldWriteTime, "Unchanged comparative board was rewritten");
+    File.WriteAllText(boardPath, "[");
+    runtime = StartRuntime();
+    Check(File.ReadAllText(boardPath) == expectedBoard, "Damaged comparative board did not rebuild identically");
+    var boardMeta = JObject.Parse(File.ReadAllText(boardMetaPath));
+    boardMeta["InputKey"] = "old format";
+    File.WriteAllText(boardMetaPath, boardMeta.ToString());
+    runtime = StartRuntime();
+    Check(File.ReadAllText(boardPath) == expectedBoard && (string?)JObject.Parse(File.ReadAllText(boardMetaPath))["InputKey"] != "old format",
+        "Changed comparative inputs did not invalidate cache");
+    runtime.fileHandler.SaveScoreBoard(players, "Top10KPlayers");
+    File.SetLastWriteTimeUtc(boardPath, oldWriteTime);
+    runtime = StartRuntime(filterBias: true);
+    Check(File.GetLastWriteTimeUtc(boardPath) != oldWriteTime, "Changing ScoreSaber bias did not invalidate cache");
+    foreach (var map in runtime.songLibrary.UIDStringToSong.Values)
+        if ((map.songCategory & SongCategory.BeatLeader) != 0) map.songCategory |= SongCategory.ScoreSaber;
+    runtime.songLibrary.Save();
+    runtime = StartRuntime(filterBias: true);
+    Check(JArray.Parse(File.ReadAllText(boardPath)).Count == 0, "Catalog change did not invalidate the bias-filtered board");
+    File.SetLastWriteTimeUtc(boardPath, oldWriteTime);
+    runtime = StartRuntime(filterBias: true);
+    Check(File.GetLastWriteTimeUtc(boardPath) == oldWriteTime, "Valid empty bias-filtered board was not reused");
+    runtime = StartRuntime();
+    Check(File.ReadAllText(boardPath) == expectedBoard, "Disabling ScoreSaber bias did not restore the unfiltered board");
     var origin = (SongID)(BeatLeaderID)r.Id;
     runtime.activePlayer.ActiveScoreLocations.Add(ScoreLocation.SessionScores);
     runtime.AddSessionScore(origin, 0.97, "");

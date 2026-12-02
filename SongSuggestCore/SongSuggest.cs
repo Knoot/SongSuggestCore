@@ -24,7 +24,7 @@ namespace SongSuggestNS
         //Static Version Info based on a SemVer.
         private static int _semVerMajor = 2;
         private static int _semVerMinor = 5;
-        private static int _semVerPatch = 3;
+        private static int _semVerPatch = 4;
 
         //2.3.10: Fix crash when last suggest lists a song that has been deranked. (null reference return on the ID from SongLibrary)
         //2.3.11: Add AccSaberReloaded leaderboard sync.
@@ -1004,6 +1004,11 @@ namespace SongSuggestNS
         //ComparativeBest Alternative (Tries to maximize share scores evenly among maps)
         public void CreateComparativeBestLeaderboardEvenMapDistribution(List<Top10kPlayer> top10kPlayers, string fileName)
         {
+            BuildComparativeBestLeaderboard(top10kPlayers).Save(fileName);
+        }
+
+        private Top10kPlayers BuildComparativeBestLeaderboard(List<Top10kPlayer> top10kPlayers)
+        {
             log?.WriteLine($"Comparative Best: {top10kPlayers.Count()} Players, {top10kPlayers.First().top10kScore.Count()}songs");
             Top10kPlayers best30 = new Top10kPlayers()
             {
@@ -1093,32 +1098,7 @@ namespace SongSuggestNS
             }
             log?.WriteLine($"Comparative Best: {top10kPlayers.Count()} Players, {top10kPlayers.First().top10kScore.Count()}songs");
 
-            //Saves the updated top 20's with the provided name (for later loading in setup).
-            best30.Save(fileName);
-        }
-
-        //Remove Players with ScoreSaberOnly Scores on BL. This is unlikely at "random" play (1-10% chance depending on how you look at it) so we remove
-        //a few player samples to get rid of a lot of biased samples. This is activated via the core settings, on per default unless UI overwrites this.
-        private void RemoveScoreSaberOnlyScoresFromBeatLeaderLeaderBoard()
-        {
-            var scoreSaberSongIDs = SongLibrary.GetAllRankedSongIDs(SongCategory.ScoreSaber);
-
-            List<Top10kPlayer> removePlayers = new List<Top10kPlayer>();
-
-            //We populate the list of players with top scores that are all also ScoreSaber songs.
-            foreach (var player in beatLeaderScoreBoard.top10kPlayers)
-            {
-                int nonScoreSaberCount = player.top10kScore.Select(c => (BeatLeaderID)c.songID).Except(scoreSaberSongIDs).ToList().Count();
-                if (nonScoreSaberCount == 0) removePlayers.Add(player);
-            }
-
-            //We remove these songs and save the updated leaderboard
-            beatLeaderScoreBoard.top10kPlayers = beatLeaderScoreBoard.top10kPlayers.Except(removePlayers).ToList();
-            fileHandler.SaveScoreBoard(beatLeaderScoreBoard.top10kPlayers, "BeatLeaderLeaderboard");
-
-            //We save the leaderboard.
-            beatLeaderScoreBoard.top10kSongMeta.Clear();
-            beatLeaderScoreBoard.GenerateTop10kSongMeta();
+            return best30;
         }
 
         public void FilterSyncURL(PlaylistPath loadPath, PlaylistPath savePath)
