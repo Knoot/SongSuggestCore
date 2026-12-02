@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using FileHandling;
+using LinkedData;
 using Newtonsoft.Json;
 
 namespace SongSuggestNS
@@ -11,10 +13,12 @@ namespace SongSuggestNS
         private bool NeedsScoreSaberPopulation => CoreSettings.UseScoreSaberLeaderboard || CoreSettings.UseAccSaberLeaderboard ||
             (CoreSettings.UseBeatLeaderLeaderboard && CoreSettings.FilterScoreSaberBiasInBeatLeader);
 
-        public void EnsureScoreSaberCache()
+        public void EnsureScoreSaberCache() => LoadOrRestoreScoreSaberPopulation();
+
+        internal List<Top10kPlayer> LoadOrRestoreScoreSaberPopulation()
         {
             status = "Checking Top10KPlayers.json integrity";
-            try { fileHandler.LoadScoreBoard("Top10KPlayers"); return; }
+            try { return fileHandler.LoadScoreBoard("Top10KPlayers"); }
             catch (Exception ex) when (ex is JsonException || ex is InvalidDataException || ex is IOException)
             { log?.WriteLine("Top10KPlayers.json needs recovery: " + ex.Message); }
 
@@ -38,6 +42,7 @@ namespace SongSuggestNS
                 filesMeta.top10kUpdated = metadata.top10kUpdated;
                 fileHandler.SaveFilesMeta(filesMeta);
                 log?.WriteLine("Top10KPlayers.json restored successfully.");
+                return players;
             }
             catch (Exception ex)
             { throw new IOException("Cannot restore Top10KPlayers.json. Check the connection and retry loading.", ex); }

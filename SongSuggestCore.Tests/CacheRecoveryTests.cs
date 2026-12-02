@@ -23,12 +23,19 @@ internal static class CacheRecoveryTests
                 "[{\"id\":\"p\",\"rank\":1,\"top10kScore\":[]}]" })
             {
                 if (content == null) File.Delete(top); else File.WriteAllText(top, content);
-                core.EnsureScoreSaberCache();
+                var restored = core.LoadOrRestoreScoreSaberPopulation();
+                check(restored.Count == 1, "Recovery did not return the validated population");
                 check(core.fileHandler.LoadScoreBoard("Top10KPlayers").Count == 1, "Corrupt Top10K was not restored");
                 check(core.filesMeta.top10kVersion == "67.2" && core.filesMeta.songLibraryVersion == "65.0", "Recovery changed unrelated versions");
             }
             int calls = source.TopRequests;
-            core.EnsureScoreSaberCache();
+            var cached = core.LoadOrRestoreScoreSaberPopulation();
+            var board = new Top10kPlayers { songSuggest = core };
+            board.LoadPlayers(cached);
+            check(ReferenceEquals(board.top10kPlayers, cached) &&
+                ReferenceEquals(board.top10kPlayers[0].top10kScore[0].parent, cached[0]) &&
+                board.top10kSongMeta.ContainsKey(cached[0].top10kScore[0].songID),
+                "Validated population was not reused with its lookup data and parent links");
             check(source.TopRequests == calls, "Healthy cache redownloaded");
             File.WriteAllText(top, File.ReadAllText(top) + " {}");
             core.EnsureScoreSaberCache();

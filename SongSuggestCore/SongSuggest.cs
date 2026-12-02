@@ -115,9 +115,10 @@ namespace SongSuggestNS
             //Validate file versions and checks for new data.
             if (CoreSettings.ValidateCacheFilesOnInitialize) ValidateCacheFiles(startupTimer);
 
+            List<Top10kPlayer> scoreSaberPopulation = null;
             if (CoreSettings.LoadRuntimeDataOnInitialize)
             {
-                if (NeedsScoreSaberPopulation) EnsureScoreSaberCache();
+                if (NeedsScoreSaberPopulation) scoreSaberPopulation = LoadOrRestoreScoreSaberPopulation();
                 if (CoreSettings.UseBeatLeaderLeaderboard)
                 {
                     if (BeatLeaderData.Manifest == null) WaitForBeatLeaderStartupCheck(startupTimer);
@@ -166,7 +167,7 @@ namespace SongSuggestNS
             //Load Link Data
             scoreSaberScoreBoard = new Top10kPlayers { songSuggest = this };
             scoreSaberScoreBoard.FormatName = "Score Saber";
-            if (NeedsScoreSaberPopulation) scoreSaberScoreBoard.Load("Top10KPlayers");
+            if (scoreSaberPopulation != null) scoreSaberScoreBoard.LoadPlayers(scoreSaberPopulation);
 
             accSaberScoreBoard = new Top10kPlayers { songSuggest = this };
             accSaberScoreBoard.FormatName = "Acc Saber";

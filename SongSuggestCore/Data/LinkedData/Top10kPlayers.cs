@@ -28,7 +28,12 @@ namespace LinkedData
 
         public void Load(string scoreBoardName)
         {
-            top10kPlayers = songSuggest.fileHandler.LoadScoreBoard(scoreBoardName);
+            LoadPlayers(songSuggest.fileHandler.LoadScoreBoard(scoreBoardName));
+        }
+
+        internal void LoadPlayers(List<Top10kPlayer> players)
+        {
+            top10kPlayers = players;
             GenerateTop10kSongMeta();
             SetParentLinks();
         }
