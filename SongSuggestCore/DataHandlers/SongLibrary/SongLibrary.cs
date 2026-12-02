@@ -9,6 +9,11 @@ namespace SongLibraryNS
     public static class SongLibrary
     {
         private static SongLibraryInstance _activeLibrary;
+        internal static void ClearActiveLibrary(SongLibraryInstance library)
+        {
+            if (library != null)
+                System.Threading.Interlocked.CompareExchange(ref _activeLibrary, null, library);
+        }
         public static Dictionary<string, Song> Songs => _activeLibrary?.UIDStringToSong ?? throw new InvalidOperationException("No Library Assigned");
         public static SongID GetID(string hash, string difficulty) { return _activeLibrary.GetID(hash, difficulty); }
         public static SongID GetID(string characteristic, string difficulty, string hash) { return _activeLibrary.GetID(characteristic, difficulty, hash); }
