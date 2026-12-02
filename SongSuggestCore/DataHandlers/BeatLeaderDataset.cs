@@ -53,7 +53,7 @@ namespace Data
                 foreach (string name in new[] { "BeatLeaderMapRatings.json", "BeatLeaderLeaderboard.json", "BeatLeaderSongs.json" })
                 {
                     string file = Path.Combine(dir, name);
-                    if (manifest.Hashes == null || !manifest.Hashes.TryGetValue(name, out var hash) || !File.Exists(file) || Hash(File.ReadAllBytes(file)) != hash) return false;
+                    if (manifest.Hashes == null || !manifest.Hashes.TryGetValue(name, out var hash) || !File.Exists(file) || HashFile(file) != hash) return false;
                 }
                 var ratings = JsonConvert.DeserializeObject<Dictionary<string, BeatLeaderMapRating>>(File.ReadAllText(Path.Combine(dir, "BeatLeaderMapRatings.json")));
                 var players = JsonConvert.DeserializeObject<List<Top10kPlayer>>(File.ReadAllText(Path.Combine(dir, "BeatLeaderLeaderboard.json")));
@@ -199,7 +199,7 @@ namespace Data
             foreach (var file in files)
             {
                 AtomicWrite(Path.Combine(dir, file.Key), file.Value);
-                manifest.Hashes[file.Key] = Hash(File.ReadAllBytes(Path.Combine(dir, file.Key)));
+                manifest.Hashes[file.Key] = HashFile(Path.Combine(dir, file.Key));
             }
             // Immutable generations keep the old complete set usable until this single pointer changes.
             AtomicWrite(Path.Combine(Root, "BeatLeaderDataset.meta"), JsonConvert.SerializeObject(manifest));
@@ -283,7 +283,12 @@ namespace Data
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
-        private static string Hash(byte[] bytes) { using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", ""); }
+        private static string HashFile(string path)
+        {
+            using (var stream = File.OpenRead(path))
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+        }
         private sealed class PendingRatings
         {
             public long Revision { get; set; }

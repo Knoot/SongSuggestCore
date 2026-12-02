@@ -5,7 +5,6 @@ using BeatLeader;
 using Curve;
 using Data;
 using LinkedData;
-using Newtonsoft.Json;
 
 namespace SongSuggestNS
 {
@@ -41,10 +40,15 @@ namespace SongSuggestNS
             songLibrary.ResetLibraryLinks();
             foreach (var song in BeatLeaderData.Songs) songLibrary.UpsertSong(song);
             songLibrary.Save();
-            var players = JsonConvert.DeserializeObject<System.Collections.Generic.List<Top10kPlayer>>(JsonConvert.SerializeObject(BeatLeaderData.Players));
             var known = new System.Collections.Generic.HashSet<string>(BeatLeaderData.Songs.Select(s => s.id));
-            foreach (var p in players) p.top10kScore = p.top10kScore.Where(s => known.Contains(s.songID)).ToList();
-            players = players.Where(p => p.top10kScore.Count >= 20).ToList();
+            var players = BeatLeaderData.Players.Select(p => new Top10kPlayer
+            {
+                id = p.id,
+                name = p.name,
+                rank = p.rank,
+                top10kScore = p.top10kScore.Where(s => known.Contains(s.songID))
+                    .Select(s => new Top10kScore { songID = s.songID, pp = s.pp, rank = s.rank }).ToList()
+            }).Where(p => p.top10kScore.Count >= 20).ToList();
             if (players.Count == 0) throw new InvalidDataException("PPv4 population has no supported profiles.");
             CreateComparativeBestLeaderboardEvenMapDistribution(players, "BeatLeaderLeaderboard");
             beatLeaderScoreBoard = new Top10kPlayers { songSuggest = this, FormatName = "BeatLeader PPv4" };
