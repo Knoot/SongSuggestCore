@@ -65,12 +65,14 @@ namespace Data
             catch (Exception ex) { core.log?.WriteLine("PPv4 dataset not usable: " + ex.Message); return false; }
         }
 
-        public void Refresh(bool force = false)
+        public void Refresh(bool force = false) => Refresh(force, snapshotAlreadyChecked: false);
+
+        internal void Refresh(bool force, bool snapshotAlreadyChecked)
         {
             core.status = "Checking BeatLeader data version";
             long revision = core.webDownloader.GetBeatLeaderLeaderboardUpdateTime();
             if (revision <= 0) throw new IOException("BeatLeader snapshot revision unavailable.");
-            if (!force && Load() && Manifest.Revision == revision) return;
+            if (!force && (snapshotAlreadyChecked ? Manifest != null : Load()) && Manifest.Revision == revision) return;
             core.status = "Downloading BeatLeader map list";
             var songs = core.webDownloader.GetBeatLeaderRankedSongs(0).Where(s => s.mode == "Standard" || s.mode == "OneSaber").ToList();
             core.status = "Downloading BeatLeader leaderboard";

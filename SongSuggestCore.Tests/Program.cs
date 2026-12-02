@@ -245,6 +245,11 @@ try
     Check(new BeatLeaderDataset(core).Load(), "Bad commit damaged valid generation");
     var transport = new FakeBeatLeaderDownloader { Revision = 124, Songs = datasetSongs, Players = players, Ratings = datasetRatings, FailMap = "fixture5" };
     core.webDownloader = transport;
+    var startupRatings = core.BeatLeaderData.Ratings;
+    transport.Revision = core.BeatLeaderData.Manifest.Revision;
+    core.BeatLeaderData.Refresh(force: false, snapshotAlreadyChecked: true);
+    Check(ReferenceEquals(startupRatings, core.BeatLeaderData.Ratings), "Startup refresh reloaded a verified unchanged snapshot");
+    transport.Revision = 124;
     blManager.Refresh();
     Check(transport.UserFrom == 0 && blManager.BeatLeaderScoresCurrent, "Model migration did not perform a full user refresh");
     var migratedScores = core.fileHandler.LoadScoreCollection("BLtest");

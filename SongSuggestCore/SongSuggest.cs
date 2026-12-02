@@ -24,7 +24,7 @@ namespace SongSuggestNS
         //Static Version Info based on a SemVer.
         private static int _semVerMajor = 2;
         private static int _semVerMinor = 5;
-        private static int _semVerPatch = 2;
+        private static int _semVerPatch = 3;
 
         //2.3.10: Fix crash when last suggest lists a song that has been deranked. (null reference return on the ID from SongLibrary)
         //2.3.11: Add AccSaberReloaded leaderboard sync.
@@ -121,7 +121,7 @@ namespace SongSuggestNS
                 if (CoreSettings.UseBeatLeaderLeaderboard)
                 {
                     if (BeatLeaderData.Manifest == null) WaitForBeatLeaderStartupCheck(startupTimer);
-                    EnsureBeatLeaderCache();
+                    EnsureBeatLeaderCache(snapshotAlreadyChecked: true);
                 }
             }
 
@@ -269,7 +269,7 @@ namespace SongSuggestNS
                 if (CoreSettings.UpdateBeatLeaderLeaderboard)
                 {
                     WaitForBeatLeaderStartupCheck(startupTimer);
-                    try { UpdateBeatLeaderCacheFiles(); }
+                    try { BeatLeaderData.Refresh(force: false, snapshotAlreadyChecked: true); }
                     catch (Exception ex) { beatLeaderStartupUpdateError = ex; throw; }
                 }
             }
