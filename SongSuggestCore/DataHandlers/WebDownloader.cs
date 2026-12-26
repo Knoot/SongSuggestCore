@@ -64,7 +64,7 @@ namespace WebDownloading
         }
 
         //Generic web puller for scores (starts page 1, page 0 and 1 gives same results)
-        public PlayerScoreCollection GetScoreSaberPlayerScores(String playerID, String sorting, int count, int page)
+        public virtual PlayerScoreCollection GetScoreSaberPlayerScores(String playerID, String sorting, int count, int page)
         {
             try
             {

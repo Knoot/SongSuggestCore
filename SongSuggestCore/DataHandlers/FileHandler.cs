@@ -99,8 +99,14 @@ namespace FileHandling
         //Load Players Cached Scores
         public ScoreCollection LoadScoreCollection(string filename)
         {
-            if (!File.Exists(filePathSettings.activePlayerDataPath + $"{filename}.json")) SaveScoreCollection(new ScoreCollection(), filename);
-            String loadedString = File.ReadAllText(filePathSettings.activePlayerDataPath + $"{filename}.json");
+            bool scoreSaberCache = filename.StartsWith("SS", StringComparison.Ordinal);
+            string path = filePathSettings.activePlayerDataPath + $"{filename}.json";
+            if (!File.Exists(path))
+            {
+                if (scoreSaberCache) return new ScoreCollection();
+                SaveScoreCollection(new ScoreCollection(), filename);
+            }
+            String loadedString = File.ReadAllText(path);
             //Collections may be in old format, if that is the case replace them with an empty one.            
             try
             {
@@ -108,6 +114,11 @@ namespace FileHandling
             }
             catch
             {
+                if (scoreSaberCache)
+                {
+                    songSuggest.log?.WriteLine("Invalid ScoreSaber cache retained on disk; a full refresh is required.");
+                    return new ScoreCollection();
+                }
                 if (filename.StartsWith("BL", StringComparison.Ordinal))
                 {
                     songSuggest.log?.WriteLine("Invalid BeatLeader cache retained on disk; a full refresh is required.");

@@ -14,132 +14,150 @@ namespace PlayerScores
     {
         public ActivePlayer ActivePlayer { get; set; }
 
-        public bool Updated { get; set; }
         public SongSuggest songSuggest => ActivePlayer.songSuggest;
         private ScoreCollection scoreCollection = new ScoreCollection();
-        private List<PlayerScore> playerScores => scoreCollection.PlayerScores;
+        private Dictionary<string, PlayerScore> scoreLookup;
+        private string cacheName => $"SS{ActivePlayer.PlayerID}";
+        private bool ScoresCurrent => HasCurrentScores(songSuggest.filesMeta.top10kVersion);
+        private IEnumerable<PlayerScore> playerScores => ScoresCurrent ? scoreCollection.PlayerScores : Enumerable.Empty<PlayerScore>();
+
+        private bool HasCurrentScores(string dataVersion) => scoreCollection.Validate(dataVersion) &&
+            (scoreCollection.PlayerScores.Count > 0 || scoreCollection.ScoresMeta.LastSuccessfulFullRefresh.HasValue);
+
         public IEnumerable<PlayerScore> GetBeatLeaderScores(SongID id)
         {
             var record = GetPlayerScore(id);
             return record == null ? Enumerable.Empty<PlayerScore>() : new[] { record };
         }
-        public bool BeatLeaderScoresCurrent => true;
+        public bool BeatLeaderScoresCurrent => ScoresCurrent;
 
         public void Load()
         {
-            scoreCollection = songSuggest.fileHandler.LoadScoreCollection($"SS{ActivePlayer.PlayerID}");
-            ClearSongIDCache();
+            scoreCollection = songSuggest.fileHandler.LoadScoreCollection(cacheName);
+            scoreLookup = null;
         }
 
         public void Save()
         {
-            songSuggest.log?.WriteLine($"Saving Score Saber Scores");
-            songSuggest.fileHandler.SaveScoreCollection(scoreCollection, $"SS{ActivePlayer.PlayerID}");
-            Updated = false;
+            if (ScoresCurrent) songSuggest.fileHandler.SaveScoreCollection(scoreCollection, cacheName);
         }
 
         public void Refresh()
         {
-            //Reset cached scores if there has been an update to ranked songs (New star rating/new ranked songs)
-            ClearIfOutdated();
-
-            ////If there are no stored scores, we set timestamp to 0, meaning we will get all, else we grab newest recorded score and grab scores after.
-            //DateTime lastScoreTime = (playerScores.Count() > 0) ? playerScores.OrderByDescending(c => c.TimeSet).First().TimeSet : DateTime.MinValue;
-            int scoresPerPage = 100;
-            int loadedPages = 0;
-            int records = 1; //Needs to be larger than 0, to ensure we make first loop
-            bool noDuplicateFound = true;
-
-            //Loop all players records until we hit a possible known score (timestamp matches and we falsify the noDuplicateFound).
-            while (loadedPages * scoresPerPage < records && noDuplicateFound)
+            string dataVersion = songSuggest.filesMeta.top10kVersion;
+            bool fullRefresh = !HasCurrentScores(dataVersion);
+            try
             {
-                //Pages are 1 indexed, so we need to add 1 to get next unprocessed page
-                var scores = songSuggest.webDownloader.GetScoreSaberPlayerScores(ActivePlayer.PlayerID, "recent", scoresPerPage, loadedPages+1);
-
-                //If something in the request fails (web access etc), we get an empty scores object, we received previous updates reverse chronological (newest first), so any received
-                //scores on previous pages (loaded pages > 0) may leave a gap of scores (any new scores on this page), and we have to reset the refresh time before returning.
-                if (scores.metadata == null)
+                var staged = DownloadScores(fullRefresh, dataVersion);
+                if (staged != null)
                 {
-                    //No previous pages loaded, so no gap, we just return immidiatly
-                    if (loadedPages == 0) return;
-                    //As data may be unsynced, we restore last set of refreshed data
-                    Load();
-                    return;
+                    if (dataVersion != songSuggest.filesMeta.top10kVersion)
+                        throw new InvalidDataException("ScoreSaber data version changed during the refresh.");
+                    Publish(staged);
                 }
+            }
+            catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is UnauthorizedAccessException || ex is Newtonsoft.Json.JsonException)
+            {
+                songSuggest.log?.WriteLine($"ScoreSaber refresh failed: {ex.Message}");
+                if (!ScoresCurrent)
+                    songSuggest.log?.WriteLine($"ScoreSaber history is unavailable for data version {songSuggest.filesMeta.top10kVersion} until a full refresh completes.");
+            }
+        }
 
-                //Process each found record.
-                foreach (var record in scores.playerScores)
+        private ScoreCollection DownloadScores(bool fullRefresh, string dataVersion)
+        {
+            const int requestedPageSize = 100;
+            var cachedScores = fullRefresh ? new Dictionary<string, PlayerScore>() : GetScoreLookup();
+            var stagedScores = fullRefresh ? cachedScores : null;
+            var seenScoreIds = new HashSet<long>();
+            int received = 0, total = 0, pageSize = 0;
+
+            for (int page = 1; ; page++)
+            {
+                var response = songSuggest.webDownloader.GetScoreSaberPlayerScores(ActivePlayer.PlayerID, "recent", requestedPageSize, page);
+                var metadata = response?.metadata;
+                if (metadata == null || response.playerScores == null || metadata.page != page ||
+                    metadata.total < 0 || metadata.itemsPerPage <= 0)
+                    throw new InvalidDataException($"Invalid ScoreSaber scores page {page}.");
+
+                if (page == 1)
                 {
-                    Song song = ((ScoreSaberID)$"{record.leaderboard.id}").GetSong();
+                    total = metadata.total;
+                    pageSize = metadata.itemsPerPage;
+                }
+                if (metadata.total != total || metadata.itemsPerPage != pageSize ||
+                    response.playerScores.Length != Math.Min(pageSize, total - received))
+                    throw new InvalidDataException($"Incomplete ScoreSaber scores page {page} or pagination changed.");
 
-                    //If song is unknown by SongLibrary it is a non ranked score and we skip it.
-                    //**Optional Upsert the song in the future via DataItem record**
+                foreach (var record in response.playerScores)
+                {
+                    if (record?.score == null || record.leaderboard == null || record.score.id <= 0 ||
+                        record.leaderboard.id <= 0 || !seenScoreIds.Add(record.score.id))
+                        throw new InvalidDataException($"Invalid or repeated ScoreSaber score on page {page}.");
+                }
+                received += response.playerScores.Length;
+
+                bool reachedCachedScore = false;
+                foreach (var record in response.playerScores)
+                {
+                    string leaderboardId = $"{record.leaderboard.id}";
+                    var song = ((ScoreSaberID)leaderboardId).GetSong();
                     if (song == null) continue;
 
-                    //We store scores via Internal ID type
-                    var playerScore = playerScores.Find(c => c.SongID == song.internalID);
-                   
-                    //If a score is not recorded yet, make a new score and add it
-                    if (playerScore == null)
+                    if (!fullRefresh && cachedScores.TryGetValue(song.internalID, out var cached) && cached.TimeSet == record.score.timeSet)
                     {
-                        playerScore = new PlayerScore
-                        {
-                            SongName = song.name,
-                            SongID = song.internalID
-                        };
-                        playerScores.Add(playerScore);
-                    }
-                    
-                    //Only update if it is a new score, else exit the loop
-                    if (playerScore.TimeSet == record.score.timeSet)
-                    {
-                        noDuplicateFound = false;
+                        reachedCachedScore = true;
                         break;
                     }
 
-                    //Reuploaded songs may be missing scores, and songs may contain wrong max scores, this is only relevant for ranked versions, so this workaround to assign known missing scores
-                    record.leaderboard.maxScore = ManualData.SongMaxScore($"{record.leaderboard.id}", record.leaderboard.maxScore);
+                    var existing = stagedScores ?? cachedScores;
+                    if (existing.TryGetValue(song.internalID, out var score) && score.TimeSet >= record.score.timeSet) continue;
 
-                    //Update records data
-                    playerScore.TimeSet = record.score.timeSet;
-                    playerScore.RatedScore = record.score.pp;
-                    playerScore.Accuracy = (double)record.score.baseScore / record.leaderboard.maxScore;
-                    playerScore.SourcePlays = record.leaderboard.plays;
-                    playerScore.SourceRank = record.score.rank;
-                    playerScore.Modifiers = record.score.modifiers;
-                    Updated = true;
+                    if (stagedScores == null) stagedScores = new Dictionary<string, PlayerScore>(cachedScores);
+                    int maxScore = ManualData.SongMaxScore(leaderboardId, record.leaderboard.maxScore);
+                    stagedScores[song.internalID] = new PlayerScore
+                    {
+                        SongName = song.name,
+                        SongID = song.internalID,
+                        TimeSet = record.score.timeSet,
+                        RatedScore = record.score.pp,
+                        Accuracy = (double)record.score.baseScore / maxScore,
+                        SourcePlays = record.leaderboard.plays,
+                        SourceRank = record.score.rank,
+                        Modifiers = record.score.modifiers
+                    };
                 }
 
-                //Update status
-                loadedPages = scores.metadata.page;
-                records = scores.metadata.total;
-                songSuggest.log?.WriteLine($"ScoreSaber Completed Pages: {loadedPages}/{(records - 1) / scoresPerPage + 1}");
-                songSuggest.status = $"ScoreSaber Completed Pages: {loadedPages}/{(records - 1) / scoresPerPage + 1}";
+                int pages = Math.Max(1, (int)Math.Ceiling((double)total / pageSize));
+                string progress = $"ScoreSaber Completed Pages: {page}/{pages}";
+                songSuggest.log?.WriteLine(progress);
+                songSuggest.status = progress;
+                if (reachedCachedScore || received == total) break;
             }
 
-            //Update completed without errors, so we save the updated local cache.
-            if (Updated)
-            {
-                ClearSongIDCache();
-                Save();
-            }
+            if (stagedScores == null) return null;
+            var staged = new ScoreCollection { PlayerScores = stagedScores.Values.ToList() };
+            staged.ScoresMeta.DataVersion = dataVersion;
+            staged.ScoresMeta.LastSuccessfulFullRefresh = fullRefresh ? DateTime.UtcNow : scoreCollection.ScoresMeta.LastSuccessfulFullRefresh;
+            return staged;
+        }
+
+        private void Publish(ScoreCollection staged)
+        {
+            songSuggest.fileHandler.SaveScoreCollection(staged, cacheName);
+            scoreCollection = staged;
+            scoreLookup = null;
+            ActivePlayer.CachedRankings.Clear();
         }
 
         public void Clear()
         {
-            scoreCollection = new ScoreCollection();
-            scoreCollection.ScoresMeta.DataVersion = songSuggest.filesMeta.top10kVersion;
-            Save();
+            var empty = new ScoreCollection();
+            empty.ScoresMeta.DataVersion = songSuggest.filesMeta.top10kVersion;
+            Publish(empty);
         }
 
-
-        public void ClearIfOutdated()
-        {
-            if (!scoreCollection.Validate(songSuggest.filesMeta.top10kVersion))
-            {
-                Clear();
-            }
-        }
+        public void ClearIfOutdated() { /* Keep the last complete file. Reads require a compatible collection. */ }
 
         public List<SongID> GetRankedScoreIDs(SongCategory songCategory)
         {
@@ -204,28 +222,17 @@ namespace PlayerScores
 
         public bool Contains(SongID songID)
         {
-            string internalID = songID.GetSong().internalID;
-            return playerScores.Select(c => c.SongID).Contains(internalID);
+            return GetPlayerScore(songID) != null;
         }
 
-        //Handling of cached PlayerScores via SongID
-        private Dictionary<SongID, PlayerScore> _songIDToScore = new Dictionary<SongID, PlayerScore>();
+        private Dictionary<string, PlayerScore> GetScoreLookup() =>
+            scoreLookup ?? (scoreLookup = scoreCollection.PlayerScores.ToDictionary(score => score.SongID));
 
         private PlayerScore GetPlayerScore(SongID songID)
         {
-            if (_songIDToScore == null)
-            {
-                _songIDToScore = playerScores.ToDictionary(c => (SongID)(InternalID)c.SongID, c => c);
-            }
-
-            _songIDToScore.TryGetValue(songID, out var score);
-            return score;
-        }
-
-        //We received new scores, so we reset the cache
-        private void ClearSongIDCache()
-        {
-            _songIDToScore = null;
+            if (!ScoresCurrent) return null;
+            string internalId = songID?.GetSong()?.internalID;
+            return internalId != null && GetScoreLookup().TryGetValue(internalId, out var score) ? score : null;
         }
 
         public void ShowCache(TextWriter log)
