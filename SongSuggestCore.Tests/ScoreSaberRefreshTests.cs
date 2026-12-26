@@ -16,11 +16,13 @@ internal static class ScoreSaberRefreshTests
         {
             var paths = new FilePathSettings(root.FullName);
             using var log = new StringWriter();
+            string? reportedStatus = null;
             var core = new SongSuggest(new CoreSettings
             {
                 UserID = "test",
                 FilePathSettings = paths,
                 Log = log,
+                StatusChanged = value => reportedStatus = value,
                 UseScoreSaberLeaderboard = true,
                 UpdateScoreSaberLeaderboard = false,
                 UseAccSaberLeaderboard = false,
@@ -35,6 +37,7 @@ internal static class ScoreSaberRefreshTests
             var first = AddSong(core, 10, 'A');
             var second = AddSong(core, 20, 'B');
             var old = AddSong(core, 30, 'C');
+            var manuallyCorrected = AddSong(core, 332538, 'D');
             const string cacheName = "SStest";
             string path = Path.Combine(paths.activePlayerDataPath, cacheName + ".json");
             ScoreSaberPlayerScoreManager Manager() => (ScoreSaberPlayerScoreManager)core.activePlayer.GetScoreLocation(ScoreLocation.ScoreSaber);
@@ -56,13 +59,16 @@ internal static class ScoreSaberRefreshTests
             core.filesMeta.top10kVersion = "67.3";
             core.activePlayer.Load();
             downloader.Reply = _ => new SS.PlayerScoreCollection();
-            core.RefreshActivePlayer();
+            core.songBanning = new BanLike.SongBanning { songSuggest = core };
+            core.GenerateOldestSongs(new OldAndNewSettings { scoreSaberID = "test", playlistSettings = new PlaylistSettings() });
             Manager().Save();
             check(File.ReadAllText(path) == original, "Loading or saving after page one failed destroyed the old ScoreSaber file");
             check(!Manager().Contains(old) && Manager().GetRatedScore(old, LeaderboardType.ScoreSaber) == 0 &&
                 Manager().GetRankedScoreIDs(SongCategory.ScoreSaber).Count == 0 && !Manager().GetBeatLeaderScores(old).Any(),
                 "Incompatible ScoreSaber results were exposed to readers");
             check(log.ToString().Contains("history is unavailable for data version 67.3"), "Missing ScoreSaber history was not diagnosed");
+            check(core.status == reportedStatus && reportedStatus == "ScoreSaber history unavailable. Retry update.",
+                "Completing playlist generation hid the ScoreSaber history warning");
 
             var firstPage = Page(1, 2, Score(10, 2, 100));
             foreach (var badPage in new[] { null, Page(2, 2), Page(1, 2, Score(20, 1, 200)),
@@ -72,6 +78,23 @@ internal static class ScoreSaberRefreshTests
                 core.RefreshActivePlayer();
                 check(File.ReadAllText(path) == original && !Manager().Contains(first), "An incomplete ScoreSaber refresh published partial history");
             }
+
+            foreach (var invalidScore in new[]
+            {
+                Score(10, 2, 100, maxScore: 0), Score(10, 2, 100, maxScore: -100),
+                Score(10, 2, 100, baseScore: -1), Score(10, 2, 100, baseScore: 1001),
+                Score(10, 2, float.NaN), Score(10, 2, float.PositiveInfinity), Score(10, 2, -1)
+            })
+            {
+                downloader.Reply = _ => Page(1, 1, invalidScore);
+                core.RefreshActivePlayer();
+                check(File.ReadAllText(path) == original && !Manager().Contains(first) && !Manager().BeatLeaderScoresCurrent,
+                    "Invalid ScoreSaber score replaced the previous version or completed a full refresh");
+            }
+
+            downloader.Reply = page => page == 1 ? firstPage : Page(2, 2, Score(20, 1, 200, maxScore: 0));
+            core.RefreshActivePlayer();
+            check(File.ReadAllText(path) == original && !Manager().Contains(first), "An invalid later score published an earlier page");
 
             downloader.Reply = page => page == 1 ? firstPage : Page(2, 2, Score(999, 1, 1));
             core.RefreshActivePlayer();
@@ -85,6 +108,8 @@ internal static class ScoreSaberRefreshTests
             core.RefreshActivePlayer();
             check(Manager().GetScore(first)?.RatedScore == 100 && File.ReadAllText(path) == current,
                 "Failed incremental refresh modified the live PlayerScore or its saved copy");
+            check(core.status == reportedStatus && reportedStatus == "ScoreSaber refresh failed. Using saved history.",
+                "The user was not told that ScoreSaber used saved history after an incremental failure");
 
             downloader.Reply = page => page == 1 ? Page(1, 3, Score(20, 3, 200)) : Page(2, 3, Score(10, 2, 100));
             string blocked = Path.Combine(root.FullName, "blocked");
@@ -100,6 +125,7 @@ internal static class ScoreSaberRefreshTests
             check(downloader.Pages.SequenceEqual(new[] { 1, 2 }) && Manager().Contains(first) && Manager().Contains(second) &&
                 core.fileHandler.LoadScoreCollection(cacheName).ScoresMeta.LastSuccessfulFullRefresh == complete.ScoresMeta.LastSuccessfulFullRefresh,
                 "Incremental retry did not stop at the cached score and preserve the full refresh marker");
+            check(core.status == "Ready" && reportedStatus == core.status, "The ScoreSaber warning persisted after a successful refresh");
 
             var legacyEmpty = new ScoreCollection();
             legacyEmpty.ScoresMeta.DataVersion = "67.3";
@@ -118,6 +144,41 @@ internal static class ScoreSaberRefreshTests
             core.activePlayer.Load();
             core.RefreshActivePlayer();
             check(Manager().BeatLeaderScoresCurrent && File.ReadAllText(path) == empty, "Confirmed empty history was treated as needing a full refresh");
+
+            string firstId = first.GetSong().internalID;
+            var cachedScore = new PlayerScore { SongID = firstId, TimeSet = ScoreTime(2), Accuracy = 0.95, RatedScore = 100 };
+            foreach (var invalidRecord in new PlayerScore[]
+            {
+                cachedScore, new() { SongID = firstId.ToLowerInvariant() }, null!,
+                new() { SongID = " " }, new() { SongID = second.GetSong().internalID, Accuracy = double.PositiveInfinity },
+                new() { SongID = second.GetSong().internalID, RatedScore = float.NaN }
+            })
+            {
+                var corrupt = new ScoreCollection { PlayerScores = new List<PlayerScore> { cachedScore, invalidRecord } };
+                corrupt.ScoresMeta.DataVersion = "67.3";
+                corrupt.ScoresMeta.LastSuccessfulFullRefresh = DateTime.UtcNow;
+                core.fileHandler.SaveScoreCollection(corrupt, cacheName);
+                string originalCorrupt = File.ReadAllText(path);
+                core.activePlayer.Load();
+                check(!Manager().BeatLeaderScoresCurrent && !Manager().Contains(first) && Manager().GetScoreIDs().Count == 0,
+                    "Invalid on-disk records were visible before the next ScoreSaber refresh");
+
+                downloader.Pages.Clear();
+                downloader.Reply = _ => null;
+                core.RefreshActivePlayer();
+                Manager().Save();
+                check(downloader.Pages.SequenceEqual(new[] { 1 }) && File.ReadAllText(path) == originalCorrupt && !Manager().Contains(first),
+                    "Invalid cached records blocked page one or their file was replaced before recovery");
+
+                downloader.Pages.Clear();
+                downloader.Reply = page => page == 1 ? firstPage : Page(2, 2, Score(332538, 1, 200, maxScore: 0));
+                core.RefreshActivePlayer();
+                var rebuilt = core.fileHandler.LoadScoreCollection(cacheName);
+                double correctedAccuracy = 950d / ManualData.SongMaxScore("332538", 0);
+                check(downloader.Pages.SequenceEqual(new[] { 1, 2 }) && rebuilt.PlayerScores.Count == 2 && rebuilt.Validate("67.3") &&
+                    rebuilt.ScoresMeta.LastSuccessfulFullRefresh.HasValue && Manager().GetAccuracy(manuallyCorrected) == correctedAccuracy &&
+                    Manager().Contains(first) && core.status == "Ready", "Full recovery did not read all pages or apply the known maximum score correction");
+            }
 
             File.WriteAllText(path, "legacy history in an unsupported format");
             core.activePlayer.Load();
@@ -146,10 +207,10 @@ internal static class ScoreSaberRefreshTests
 
     private static DateTime ScoreTime(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
 
-    private static SS.PlayerScore Score(long leaderboardId, int day, float pp) => new()
+    private static SS.PlayerScore Score(long leaderboardId, int day, float pp, int baseScore = 950, int maxScore = 1000) => new()
     {
-        leaderboard = new SS.LeaderboardInfo { id = leaderboardId, maxScore = 1000, plays = 20 },
-        score = new SS.Score { id = leaderboardId * 100 + day, timeSet = ScoreTime(day), pp = pp, baseScore = 950, rank = 2, modifiers = "" }
+        leaderboard = new SS.LeaderboardInfo { id = leaderboardId, maxScore = maxScore, plays = 20 },
+        score = new SS.Score { id = leaderboardId * 100 + day, timeSet = ScoreTime(day), pp = pp, baseScore = baseScore, rank = 2, modifiers = "" }
     };
 
     private static SS.PlayerScoreCollection Page(int page, int total, params SS.PlayerScore[] scores) => new()

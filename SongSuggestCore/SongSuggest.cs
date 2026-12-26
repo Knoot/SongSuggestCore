@@ -47,8 +47,16 @@ namespace SongSuggestNS
         private string currentStatus = "Uninitialized";
         public string status
         {
-            get => currentStatus;
-            set { currentStatus = value; CoreSettings?.StatusChanged?.Invoke(value); }
+            get
+            {
+                string progress = currentStatus;
+                var player = activePlayer;
+                if (progress == "Ready" && player != null && player.PlayerID == activePlayerID &&
+                    player.ActiveScoreLocations.Contains(ScoreLocation.ScoreSaber))
+                    return ((ScoreSaberPlayerScoreManager)player.GetScoreLocation(ScoreLocation.ScoreSaber)).RefreshWarning ?? progress;
+                return progress;
+            }
+            set { currentStatus = value; CoreSettings?.StatusChanged?.Invoke(status); }
         }
         public ActivePlayer activePlayer { get; set; }
         //Default as an unset player. Place ID here and next RefreshActivePlayer() updates it.
@@ -411,6 +419,7 @@ namespace SongSuggestNS
                 log?.WriteLine($"Refreshing player: {activePlayerID}");
                 activePlayer.Refresh();
                 log?.WriteLine("Refreshed player");
+                status = "Ready";
             }
         }
 
