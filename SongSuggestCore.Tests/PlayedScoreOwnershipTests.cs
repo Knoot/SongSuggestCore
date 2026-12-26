@@ -119,11 +119,13 @@ internal static class PlayedScoreOwnershipTests
             {
                 PlayerScores = new List<PlayerScore> { new() { SongID = cached.GetSong().internalID, Accuracy = 0.9 } }
             };
-            scores.ScoresMeta.DataVersion = core.filesMeta.top10kVersion;
-            core.fileHandler.SaveScoreCollection(scores, "SSC");
+            scores.ScoresMeta.DataVersion = "pb1:2:C";
+            scores.ScoresMeta.LastSuccessfulFullRefresh = DateTime.UtcNow;
+            scores.PlayerScores[0].TimeSet = DateTime.UtcNow;
+            core.fileHandler.SaveScoreCollection(scores, "SS-v2-r2-C");
             core.fileHandler.SaveScoreCollection(scores, "BLC");
 
-            using (File.Open(Path.Combine(paths.activePlayerDataPath, "SSC.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (File.Open(Path.Combine(paths.activePlayerDataPath, "SS-v2-r2-C.json"), FileMode.Open, FileAccess.Read, FileShare.None))
             using (File.Open(Path.Combine(paths.activePlayerDataPath, "BLC.json"), FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 check(core.TryRecordPlayedScore("C", played, 0.95, "", recordLocal), "Locked external caches blocked the new profile's recording");
@@ -138,6 +140,7 @@ internal static class PlayedScoreOwnershipTests
             core.CoreSettings.UseScoreSaberLeaderboard = true;
             core.CoreSettings.UseBeatLeaderLeaderboard = true;
             core.webDownloader = new UnavailableScoreSaber();
+            core.RefreshActivePlayer();
             Generate(core);
             check(ReferenceEquals(player, core.activePlayer) && player.Contains(played, ScoreLocation.SessionScores), "Loading external scores discarded Session C");
             check(player.Contains(cached, ScoreLocation.ScoreSaber) && player.Contains(cached, ScoreLocation.BeatLeader),
@@ -158,8 +161,9 @@ internal static class PlayedScoreOwnershipTests
 
     private sealed class UnavailableScoreSaber : WebDownloader
     {
-        public override ScoreSabersJson.PlayerScoreCollection GetScoreSaberPlayerScores(string playerID, string sorting, int count, int page)
+        internal override Newtonsoft.Json.Linq.JObject GetPersonalBests(string playerID, int page)
             => null!;
+        internal override string GetSuggestions(string owner) => @"{""playNext"":[],""improve"":[]}";
     }
 
     private static void WithCore(string initialPlayer, Action<SongSuggest, FilePathSettings, StringWriter> run)
@@ -183,6 +187,7 @@ internal static class PlayedScoreOwnershipTests
                 UpdateBeatLeaderLeaderboard = false,
                 ValidateCacheFilesOnInitialize = false
             });
+            core.webDownloader = new UnavailableScoreSaber();
             run(core, paths, log);
         }
         finally

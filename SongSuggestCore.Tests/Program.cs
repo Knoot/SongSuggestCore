@@ -23,6 +23,7 @@ void Throws(Action action, string message) { bool failed = false; try { action()
 var fixtures = JArray.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ppv41-official.json")));
 CacheRecoveryTests.Run(Check, Throws);
 ScoreSaberRefreshTests.Run(Check);
+ScoreSaberSuggestionTests.Run(Check, Throws);
 BeatSaverRetryTests.Run(Check);
 PlayedScoreOwnershipTests.Run(Check);
 BeatLeaderMapRating Rating(JToken fixture)
@@ -217,10 +218,10 @@ try
     core.AddLocalScore(id, 0.978123, "");
     Check(core.activePlayer.GetLeaderboardRank(id, LeaderboardType.BeatLeader) == 1, "Local-only rank");
     song.starScoreSaber = 9.3; song.complexityAccSaber = 5.5;
-    Check(Math.Abs(core.activePlayer.GetRatedScore(id, LeaderboardType.ScoreSaber) - ScoreSaberCurve.PP(0.978123, 9.3)) < 1e-8, "Local ScoreSaber regression");
+    Check(core.activePlayer.GetRatedScore(id, LeaderboardType.ScoreSaber) == 0, "Local score exposed legacy PP as PPv3");
     Check(Math.Abs(core.activePlayer.GetRatedScore(id, LeaderboardType.AccSaber) - AccSaberCurve.AP(0.978123, 5.5)) < 1e-8, "Local AccSaber regression");
-    core.fileHandler.SaveScoreCollection(new ScoreCollection { ScoresMeta = new ScoresMeta { FormatVersion = "1.0", DataVersion = core.filesMeta.top10kVersion },
-        PlayerScores = new List<PlayerScore> { new PlayerScore { SongID = song.internalID, Accuracy = 0.99, RatedScore = 1234, Modifiers = "FS" } } }, "SStest");
+    core.fileHandler.SaveScoreCollection(new ScoreCollection { ScoresMeta = new ScoresMeta { FormatVersion = "1.0", DataVersion = "pb1:2:test", LastSuccessfulFullRefresh = DateTime.UtcNow },
+        PlayerScores = new List<PlayerScore> { new PlayerScore { SongID = song.internalID, Accuracy = 0.99, RatedScore = 1234, TimeSet = DateTime.UtcNow, Modifiers = "FS" } } }, "SS-v2-r2-test");
     core.activePlayer.Load(); core.activePlayer.ActiveScoreLocations.Clear(); core.activePlayer.ActiveScoreLocations.Add(ScoreLocation.ScoreSaber);
     Check(core.activePlayer.GetRatedScore(id, LeaderboardType.ScoreSaber) == 1234, "Stored ScoreSaber PP changed");
     Check(core.activePlayer.GetRatedScore(id, LeaderboardType.BeatLeader) == 0 && core.activePlayer.BeatLeaderRankedIDs().Count == 0, "Modified SS accuracy counted as BL noMods");
@@ -356,7 +357,7 @@ try
     runtime = StartRuntime();
     Check(File.ReadAllText(boardPath) == expectedBoard && (string?)JObject.Parse(File.ReadAllText(boardMetaPath))["InputKey"] != "old format",
         "Changed comparative inputs did not invalidate cache");
-    runtime.fileHandler.SaveScoreBoard(players, "Top10KPlayers");
+    Check(!File.Exists(Path.Combine(root, "Top10KPlayers.json")), "BL requires an SS population");
     File.SetLastWriteTimeUtc(boardPath, oldWriteTime);
     runtime = StartRuntime(filterBias: true);
     Check(File.GetLastWriteTimeUtc(boardPath) != oldWriteTime, "Changing ScoreSaber bias did not invalidate cache");

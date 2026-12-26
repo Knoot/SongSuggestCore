@@ -67,7 +67,6 @@ namespace SongSuggestNS
         public FilesMeta filesMeta { get; set; }
         public SongLiking songLiking { get; set; }
         public SongBanning songBanning { get; set; }
-        public Top10kPlayers scoreSaberScoreBoard { get; set; }
         public Top10kPlayers accSaberScoreBoard { get; set; }
         public Top10kPlayers beatLeaderScoreBoard { get; set; }
         public Top10kPlayers autoBalancerScoreBoard { get; set; }
@@ -124,15 +123,11 @@ namespace SongSuggestNS
             //Validate file versions and checks for new data.
             if (CoreSettings.ValidateCacheFilesOnInitialize) ValidateCacheFiles(startupTimer);
 
-            List<Top10kPlayer> scoreSaberPopulation = null;
-            if (CoreSettings.LoadRuntimeDataOnInitialize)
+            if (CoreSettings.LoadRuntimeDataOnInitialize && CoreSettings.UseBeatLeaderLeaderboard &&
+                BeatLeaderData.Manifest == null && CoreSettings.ValidateCacheFilesOnInitialize)
             {
-                if (NeedsScoreSaberPopulation) scoreSaberPopulation = LoadOrRestoreScoreSaberPopulation();
-                if (CoreSettings.UseBeatLeaderLeaderboard)
-                {
-                    if (BeatLeaderData.Manifest == null) WaitForBeatLeaderStartupCheck(startupTimer);
-                    EnsureBeatLeaderCache(snapshotAlreadyChecked: true);
-                }
+                try { EnsureBeatLeaderCache(snapshotAlreadyChecked: true); }
+                catch (IOException ex) { log?.WriteLine(ex.Message); }
             }
 
             //Load data from disk.
@@ -141,7 +136,7 @@ namespace SongSuggestNS
             songLibrary = new SongLibraryInstance { songSuggest = this };
             if (SongSuggest.MainInstance == this) songLibrary.SetActive();
             status = "Loading song library";
-            songLibrary.SetLibrary(fileHandler.LoadSongLibrary());
+            if (!LoadRankedCatalog()) songLibrary.SetLibrary(fileHandler.LoadSongLibrary());
 
             //Update Song Library
             if (CoreSettings.UpdateAccSaberLeaderboard) UpdateAccSaberSongLibrary();
@@ -173,48 +168,54 @@ namespace SongSuggestNS
 
             status = "Preparing Link Data";
 
-            //Load Link Data
-            scoreSaberScoreBoard = new Top10kPlayers { songSuggest = this };
-            scoreSaberScoreBoard.FormatName = "Score Saber";
-            if (scoreSaberPopulation != null) scoreSaberScoreBoard.LoadPlayers(scoreSaberPopulation);
-
-            accSaberScoreBoard = new Top10kPlayers { songSuggest = this };
-            accSaberScoreBoard.FormatName = "Acc Saber";
-            accSaberScoreBoard.Load("AccSaberLeaderboardData");
-
-            autoBalancerScoreBoard = new Top10kPlayers { songSuggest = this };
-            autoBalancerScoreBoard.FormatName = "Auto Balancer";
-            autoBalancerScoreBoard.Load("AutoBalancerLeaderboardData");
+            accSaberScoreBoard = LoadOptionalBoard("Acc Saber", "AccSaberLeaderboardData");
+            autoBalancerScoreBoard = LoadOptionalBoard("Auto Balancer", "AutoBalancerLeaderboardData");
 
             //Load the BeatLeader leaderboard if active.
-            if (CoreSettings.UseBeatLeaderLeaderboard) LoadBeatLeaderLeaderBoard();
+            if (CoreSettings.UseBeatLeaderLeaderboard) PrepareBeatLeaderBoard();
 
             status = "Preparing Players Song History";
             activePlayer = new ActivePlayer(activePlayerID, this);
-            RefreshActivePlayer();
-
+            if (activePlayerID != "-1") SetActiveLocations(activePlayer);
 
 
             status = "Ready";
         }
 
-        //**BUG** If song is not found, and empty object is requested, giving possible empty object.
+        private Top10kPlayers LoadOptionalBoard(string name, string file)
+        {
+            var board = new Top10kPlayers { songSuggest = this, FormatName = name };
+            try
+            {
+                var players = fileHandler.LoadScoreBoard(file);
+                if (players == null || players.Any(p => p?.top10kScore == null ||
+                    p.top10kScore.Any(score => string.IsNullOrWhiteSpace(score?.songID))))
+                    throw new InvalidDataException("Invalid player data.");
+                board.LoadPlayers(players);
+            }
+            catch (Exception e) when (IsDataError(e))
+            {
+                log?.WriteLine($"{name} data unavailable: {e.GetType().Name}");
+            }
+            return board;
+        }
+
         private List<SongBan> UpdateOldRecords(List<SongBan> songBans)
         {
             //Find the songID's without a hyphen and update them to internal (they are old ScoreSaber IDs)
-            foreach (var songBan in songBans.Where(c => !c.songID.Contains("-")))
+            foreach (var songBan in songBans.Where(c => c.songID != null && !c.songID.Contains("-")))
             {
-                songBan.songID = SongLibrary.StringIDToSong(songBan.songID, SongIDType.ScoreSaber).internalID;
+                songBan.songID = SongLibrary.StringIDToSong(songBan.songID, SongIDType.ScoreSaber)?.internalID ?? songBan.songID;
             }
 
-            //If some old ID's could not be found, we drop them.
+            // Retain unresolved legacy IDs for a later catalog update.
             songBans = songBans.Where(c => c.songID != null).ToList();
 
             //Try and set missing ban names for later if missing.
             foreach (var songBan in songBans.Where(c => string.IsNullOrEmpty(c.songName)))
             {
                 SongID songID = (InternalID)songBan.songID;
-                songBan.songName = SongLibrary.GetDisplayName(songID);
+                songBan.songName = songID.GetSong()?.name ?? songBan.songID;
             }
 
             return songBans;
@@ -223,19 +224,19 @@ namespace SongSuggestNS
         private List<SongLike> UpdateOldRecords(List<SongLike> songLikes)
         {
             //Find the songID's without a hyphen and update them to internal (they are old ScoreSaber IDs)
-            foreach (var songLike in songLikes.Where(c => !c.songID.Contains("-")))
+            foreach (var songLike in songLikes.Where(c => c.songID != null && !c.songID.Contains("-")))
             {
-                songLike.songID = SongLibrary.StringIDToSong(songLike.songID, SongIDType.ScoreSaber).internalID;
+                songLike.songID = SongLibrary.StringIDToSong(songLike.songID, SongIDType.ScoreSaber)?.internalID ?? songLike.songID;
             }
 
-            //If some old ID's could not be found, we drop them.
+            // Retain unresolved legacy IDs for a later catalog update.
             songLikes = songLikes.Where(c => c.songID != null).ToList();
 
             //Try and set missing ban names for later if missing.
             foreach (var songLike in songLikes.Where(c => string.IsNullOrEmpty(c.songName)))
             {
                 SongID songID = (InternalID)songLike.songID;
-                songLike.songName = SongLibrary.GetDisplayName(songID);
+                songLike.songName = songID.GetSong()?.name ?? songLike.songID;
             }
             return songLikes;
         }
@@ -256,14 +257,6 @@ namespace SongSuggestNS
             //Try and perform the update, if it fails, ohh well we try next time. Suggestions quality do not drop with a missed update.
             try
             {
-                //Perform ScoreSaber Updates if active
-                //Performs all GIT updates including Song Library, so disabling this will also disable those checks.
-                if (CoreSettings.UpdateScoreSaberLeaderboard)
-                {
-                    status = "Checking ScoreSaber data";
-                    UpdateScoreSaberCacheFiles();
-                }
-
                 //Perform AccSaber Updates if active
                 if (CoreSettings.UpdateAccSaberLeaderboard)
                 {
@@ -292,27 +285,47 @@ namespace SongSuggestNS
 
         public void GenerateSongSuggestions(SongSuggestSettings settings)
         {
+            var requested = DateTime.UtcNow;
             lock (operationLock)
             {
-            LastOperationError = null;
-            try
-            {
-            CoreSettings.UserID = settings.PlayerID;
-            RefreshActivePlayer();
+                LastOperationError = null;
+                try
+                {
+                    if (settings.Leaderboard == LeaderboardType.ScoreSaber) CheckOwner(settings.PlayerID);
+                    CoreSettings.UserID = settings.PlayerID;
+                    BindActivePlayer(settings.PlayerID);
+                    if (settings.Leaderboard == LeaderboardType.ScoreSaber)
+                    {
+                        GenerateScoreSaber(settings, requested);
+                        return;
+                    }
+                    CheckRankedCatalog(false);
+                    var board = settings.Leaderboard == LeaderboardType.BeatLeader ? beatLeaderScoreBoard :
+                        settings.Leaderboard == LeaderboardType.AccSaber ? accSaberScoreBoard : autoBalancerScoreBoard;
+                    if (board == null || board.top10kPlayers.Count == 0)
+                        throw new InvalidOperationException($"{settings.Leaderboard} player data unavailable.");
+                    RefreshActivePlayer();
+                    if (!settings.UseLocalScores && settings.Leaderboard != LeaderboardType.BeatLeader)
+                    {
+                        if (!activePlayer.ActiveScoreLocations.Contains(ScoreLocation.ScoreSaber))
+                        {
+                            activePlayer.ActiveScoreLocations.Add(ScoreLocation.ScoreSaber);
+                            activePlayer.EnsureScoreSaberHistory(false);
+                        }
+                        RequireHistory();
+                    }
 
-            //Create the Song Suggestion (so once the creation has been made additional information can be kept and loaded from it.
-            songSuggest = new RankedSongSuggest
-            {
-                songSuggest = this,
-                settings = settings,
-            };
-            songSuggest.SuggestedSongs();
+                    songSuggest = new RankedSongSuggest
+                    {
+                        songSuggest = this,
+                        settings = settings,
+                    };
+                    songSuggest.SuggestedSongs();
 
-            lastSuggestions.SetSuggestions(songSuggest.sortedSuggestions);
-
-            }
-            catch (Exception ex) { LastOperationError = ex.Message; throw; }
-            finally { status = "Ready"; }
+                    lastSuggestions.SetSuggestions(songSuggest.sortedSuggestions);
+                }
+                catch (Exception ex) { LastOperationError = ex.Message; throw; }
+                finally { status = "Ready"; }
             }
         }
 
@@ -325,18 +338,33 @@ namespace SongSuggestNS
         {
             lock (operationLock)
             {
-            LastOperationError = null;
-            try
-            {
-            //Refresh Player Data
-            CoreSettings.UserID = settings.scoreSaberID;
-            RefreshActivePlayer();
+                LastOperationError = null;
+                try
+                {
+                    //Refresh Player Data
+                    CheckOwner(settings.scoreSaberID);
+                    CheckRankedCatalog(false);
+                    CoreSettings.UserID = settings.scoreSaberID;
+                    RefreshActivePlayer();
 
-            oldestSongs = new OldAndNew(this);
-            oldestSongs.GeneratePlaylist(settings);
-            }
-            catch (Exception ex) { LastOperationError = ex.Message; throw; }
-            finally { status = "Ready"; }
+                    var selected = settings.playedSongCategories | settings.unplayedSongCategories;
+                    const SongCategory ssHistory = SongCategory.ScoreSaber | SongCategory.AccSaberTrue |
+                        SongCategory.AccSaberStandard | SongCategory.AccSaberTech | SongCategory.AutoBalancer;
+                    if ((selected & ssHistory) != 0 && !activePlayer.ActiveScoreLocations.Contains(ScoreLocation.ScoreSaber))
+                    {
+                        activePlayer.ActiveScoreLocations.Add(ScoreLocation.ScoreSaber);
+                        activePlayer.EnsureScoreSaberHistory(false);
+                    }
+                    if (activePlayer.ActiveScoreLocations.Contains(ScoreLocation.ScoreSaber) && !History.BeatLeaderScoresCurrent)
+                    {
+                        LastOperationError = "ScoreSaber history unavailable. Retry update.";
+                        return;
+                    }
+                    oldestSongs = new OldAndNew(this);
+                    oldestSongs.GeneratePlaylist(settings);
+                }
+                catch (Exception ex) { LastOperationError = ex.Message; throw; }
+                finally { status = "Ready"; }
             }
         }
 
@@ -400,6 +428,7 @@ namespace SongSuggestNS
             var player = new ActivePlayer(playerID, this);
             SetActiveLocations(player);
             activePlayer = player;
+            songSuggest = null;
         }
 
         // Loads the active player's cache and refreshes enabled score sources from the web.
@@ -434,7 +463,13 @@ namespace SongSuggestNS
             {
                 rank = GetSongRanking(songID);
                 count = GetSongRankingCount();
-                rating = GetAPString(songID);
+                if (songSuggest?.Predictions != null && songSuggest.settings.PlayerID == activePlayerID)
+                {
+                    var key = songID.GetSong()?.internalID;
+                    var row = songSuggest.Predictions.FirstOrDefault(r => r.Key == key);
+                    if (row != null && rank != "") rating = $"~{row.Gain:+0.0;-0.0;0}pp";
+                }
+                else rating = GetAPString(songID);
                 return true;
             }
             finally
@@ -593,89 +628,6 @@ namespace SongSuggestNS
         {
             if (!Translate.SongCategoryDictionary.ContainsKey(lookup)) return lookup;
             return Translate.SongCategoryDictionary[lookup];
-        }
-
-        public void UpdateScoreSaberCacheFiles()
-        {
-            //Stores if any format has been updated, and if saves the updated formats at the end
-            bool filesUpdated = false;
-
-            //Load current file structure version and generate a version for the expected versions.
-            FileFormatVersions fileFormatDiskVersion = fileHandler.LoadFileFormatVersions();
-
-            FileFormatVersions fileFormatExpectedVersion = new FileFormatVersions()
-            {
-                top10kVersion = Top10kPlayers.FormatVersion,
-                songLibraryVersion = SongLibraryInstance.FormatVersion
-            };
-
-            //Compare web and file versioning
-            FilesMeta diskVersion = filesMeta;
-            FilesMeta cacheFilesWebVersion = webDownloader.GetFilesMeta();
-
-            //As the web version does not know the date of other external sources, we set those values to the current known in the web cache (local dates are correct)
-            //Note song library is downloaded, so its Songs updated is the correct time version of what is in it.
-            cacheFilesWebVersion.beatLeaderLeaderboardUpdated = diskVersion.beatLeaderLeaderboardUpdated;
-            cacheFilesWebVersion.accSaberLeaderboardUpdated = diskVersion.accSaberLeaderboardUpdated;
-
-            //Perform checks if anything needs updating
-            //PlayerCache needs update, if the format has changed, or there is a new major update of the 10k data.
-            bool formatChange = fileFormatDiskVersion.activePlayerVersion != fileFormatExpectedVersion.activePlayerVersion;
-            bool contentChange = diskVersion.Major(FilesMetaType.Top10kVersion) != cacheFilesWebVersion.Major(FilesMetaType.Top10kVersion);
-
-            //SongLibrary is checked
-            //All Song library data changes are major. (New Songs/Reweights).
-            //All songs are expected to be up to date after an update, so there are no incremental, new songs only.
-            formatChange = fileFormatDiskVersion.songLibraryVersion != fileFormatExpectedVersion.songLibraryVersion;
-            log?.WriteLine($"Songlibrary Disk Content: {diskVersion.songLibraryVersion} Major: {diskVersion.Major(FilesMetaType.SongLibraryVersion)}");
-            log?.WriteLine($"Songlibrary Web Content:  {cacheFilesWebVersion.songLibraryVersion} Major: {cacheFilesWebVersion.Major(FilesMetaType.SongLibraryVersion)}");
-
-            contentChange = diskVersion.Major(FilesMetaType.SongLibraryVersion) != cacheFilesWebVersion.Major(FilesMetaType.SongLibraryVersion);
-            log?.WriteLine($"Song Format  - changed? {formatChange}");
-            log?.WriteLine($"Song Content - Disk: {diskVersion.Major(FilesMetaType.SongLibraryVersion)} Web: {cacheFilesWebVersion.Major(FilesMetaType.SongLibraryVersion)} {contentChange} Changed: {contentChange} ");
-            bool localSongLibraryHasBeatSaverMetadata = fileHandler.LoadSongLibrary()
-                .Any(song => song.njs > 0 || song.nps > 0 || song.seconds > 0);
-
-            if (formatChange && !contentChange && localSongLibraryHasBeatSaverMetadata)
-            {
-                log?.WriteLine("Song library format changed, but local library already has BeatSaver metadata. Skipping web download.");
-                filesUpdated = true;
-            }
-            else if (formatChange || contentChange)
-            {
-                log?.WriteLine("Starting Download of Song Library");
-                List<Song> songs = webDownloader.GetSongLibrary();
-                fileHandler.SaveSongLibrary(songs);
-
-                filesUpdated = true;
-                log?.WriteLine("Downloaded and Updated Song Library");
-            }
-
-            //ScoreSaber Leaderboard is Checked
-            //New top10k data needs to be downloaded in case of any change to content.
-            formatChange = fileFormatDiskVersion.top10kVersion != fileFormatExpectedVersion.top10kVersion;
-            contentChange = diskVersion.top10kVersion != cacheFilesWebVersion.top10kVersion;
-
-            log?.WriteLine($"ScoreSaber Player Data File Version:  {fileFormatDiskVersion.top10kVersion} Expected: {fileFormatExpectedVersion.top10kVersion}");
-            log?.WriteLine($"Scoresaber Player Data Cache Version: {diskVersion.top10kVersion}({diskVersion.top10kUpdated}) Web: {cacheFilesWebVersion.top10kVersion}(Timestamp: {cacheFilesWebVersion.top10kUpdated})");
-            if (formatChange || contentChange)
-            {
-                log?.WriteLine("Starting Download of ScoreSaber Player Data");
-                List<Top10kPlayer> top10kPlayerData = webDownloader.GetTop10kPlayers();
-                fileHandler.SaveScoreBoard(top10kPlayerData, "Top10KPlayers");
-                //top10kPlayers.Load();
-
-                filesUpdated = true;
-                log?.WriteLine("Downloaded and Updated ScoreSaber Player data");
-            }
-
-            //Save the new local data version if any updates has been completed. If anything fails next restart should attempt full update again.
-            if (filesUpdated)
-            {
-                fileHandler.SaveFilesMeta(cacheFilesWebVersion);
-                filesMeta = cacheFilesWebVersion;
-                fileHandler.SaveFilesFormatVersions(fileFormatExpectedVersion);
-            }
         }
 
         public void UpdateAccSaberCacheFiles()
@@ -937,8 +889,8 @@ namespace SongSuggestNS
                 if (string.IsNullOrEmpty(songObject.beatLeaderID)) songObject.beatLeaderID = song.blLeaderboardId;
             }
 
-            //Save Updated Library
-            songLibrary.Save();
+            // Keep the versioned catalog and legacy library separate.
+            if (catalog == null) songLibrary.Save();
             songLibrary.ResetLibraryLinks();
             filesMeta.accSaberSongsUpdated = filesMeta.accSaberLeaderboardUpdated;
             fileHandler.SaveFilesMeta(filesMeta);

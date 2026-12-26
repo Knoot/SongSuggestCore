@@ -48,6 +48,7 @@ namespace SongLibraryNS
         //Rating structures. Also will support multi rankings in a single leaderboard (e.g. overlapping BL names depending on modifiers).
         public SongCategory songCategory { get; set; }
         
+        public int maxScoreSaber { get; set; }
         public double starScoreSaber { get; set; }
         //---BL Ratings
         public double starBeatLeader { get; set; }

@@ -48,6 +48,18 @@ namespace ActivePlayerData
             loadedScoreLocations.Add(location);
         }
 
+        internal void EnsureScoreSaberHistory(bool force)
+        {
+            var location = ScoreLocation.ScoreSaber;
+            if (!loadedScoreLocations.Contains(location)) LoadScoreLocation(location);
+            var manager = (ScoreSaberPlayerScoreManager)scores[location];
+            if (force || DateTime.UtcNow - manager.LastAttempt > TimeSpan.FromMinutes(10))
+            {
+                manager.ForceFullRefresh = force;
+                manager.Refresh();
+            }
+        }
+
         //Saves all cached data.
         public void Save()
         {

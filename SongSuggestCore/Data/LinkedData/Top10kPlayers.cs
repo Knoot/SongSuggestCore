@@ -16,11 +16,6 @@ namespace LinkedData
         public List<Top10kPlayer> top10kPlayers = new List<Top10kPlayer>();
         public SortedDictionary<String, Top10kSongMeta> top10kSongMeta = new SortedDictionary<String, Top10kSongMeta>();
 
-        public void Save()
-        {
-            Save("Top10KPlayers");
-        }
-
         public void Save(string leaderboardName)
         {
             songSuggest.fileHandler.SaveScoreBoard(top10kPlayers, leaderboardName);

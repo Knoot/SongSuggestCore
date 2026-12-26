@@ -117,7 +117,7 @@ namespace PlayerScores
             switch (leaderboardType)
             {
                 case LeaderboardType.ScoreSaber:
-                    return ScoreSaberCurve.PP(score.Accuracy, song.starScoreSaber);
+                    return 0; // No verified PPv3 curve for this source.
                 case LeaderboardType.AccSaber:
                     return AccSaberCurve.AP(score.Accuracy, song.complexityAccSaber);
                 case LeaderboardType.BeatLeader:

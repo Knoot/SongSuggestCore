@@ -112,6 +112,19 @@ namespace FileHandling
             //Collections may be in old format, if that is the case replace them with an empty one.            
             try
             {
+                if (filename.StartsWith("SS-v2-", StringComparison.Ordinal))
+                {
+                    var document = WebDownloading.V2.Parse(loadedString);
+                    if ((string)WebDownloading.V2.Object(document["ScoresMeta"])["FormatVersion"] != "1.0")
+                        throw new InvalidDataException("Unsupported score cache.");
+                    var rows = WebDownloading.V2.Array(document["PlayerScores"]);
+                    foreach (var row in rows)
+                    {
+                        WebDownloading.V2.Number(row["Accuracy"], 0, 1);
+                        WebDownloading.V2.Number(row["RatedScore"], 0, float.MaxValue);
+                    }
+                    return document.ToObject<ScoreCollection>();
+                }
                 return JsonConvert.DeserializeObject<ScoreCollection>(loadedString, serializerSettings) ?? new ScoreCollection();
             }
             catch
@@ -166,42 +179,13 @@ namespace FileHandling
         public List<Top10kPlayer> LoadScoreBoard(string scoreBoardName)
         {
             string fileName = GetScoreBoardPath(scoreBoardName);
-            if (scoreBoardName != "Top10KPlayers" && !File.Exists(fileName)) SaveScoreBoard(new List<Top10kPlayer>(), scoreBoardName);
-            String linkPlayerJSON = File.ReadAllText(fileName);
-            return scoreBoardName == "Top10KPlayers" ? ParseTop10kPlayers(linkPlayerJSON) :
-                JsonConvert.DeserializeObject<List<Top10kPlayer>>(linkPlayerJSON, serializerSettings);
-        }
-
-        public static List<Top10kPlayer> ParseTop10kPlayers(string json)
-        {
-            if (json == null || json.IndexOf('\0') >= 0) throw new InvalidDataException("Top10KPlayers.json contains missing data or NUL bytes.");
-            var players = JsonConvert.DeserializeObject<List<Top10kPlayer>>(json, new JsonSerializerSettings { CheckAdditionalContent = true });
-            ValidateTop10kPlayers(players);
-            return players;
-        }
-
-        public static void ValidateTop10kPlayers(IEnumerable<Top10kPlayer> players)
-        {
-            if (players == null) throw new InvalidDataException("Top10KPlayers.json is null.");
-            var ids = new HashSet<string>();
-            foreach (var player in players)
-            {
-                if (player == null || string.IsNullOrWhiteSpace(player.id) || player.rank < 1 || !ids.Add(player.id) ||
-                    player.top10kScore == null || player.top10kScore.Count == 0)
-                    throw new InvalidDataException("Invalid player in Top10KPlayers.json.");
-                var songs = new HashSet<string>();
-                foreach (var score in player.top10kScore)
-                    if (score == null || string.IsNullOrWhiteSpace(score.songID) || score.rank < 1 ||
-                        !Curve.BeatLeaderCurve.IsFinite(score.pp) || score.pp <= 0 || !songs.Add(score.songID))
-                        throw new InvalidDataException("Invalid score in Top10KPlayers.json.");
-            }
-            if (ids.Count == 0) throw new InvalidDataException("Top10KPlayers.json is empty.");
+            if (!File.Exists(fileName)) return new List<Top10kPlayer>();
+            return JsonConvert.DeserializeObject<List<Top10kPlayer>>(File.ReadAllText(fileName), serializerSettings);
         }
 
         public void SaveScoreBoard(List<Top10kPlayer> players, string scoreBoardName)
         {
             string fileName = GetScoreBoardPath(scoreBoardName);
-            if (scoreBoardName == "Top10KPlayers") ValidateTop10kPlayers(players);
             BeatLeaderDataset.AtomicWrite(fileName, JsonConvert.SerializeObject(players));
         }
 
@@ -209,37 +193,25 @@ namespace FileHandling
         {
             string fileName = GetScoreBoardPath(scoreBoardName);
 
-            if (scoreBoardName != "Top10KPlayers" && !File.Exists(fileName))
+            if (!File.Exists(fileName))
             {
                 SaveScoreBoard(new List<T>(), scoreBoardName);
             }
 
             string leaderboardJson = File.ReadAllText(fileName);
-            if (scoreBoardName == "Top10KPlayers" && leaderboardJson.IndexOf('\0') >= 0) throw new InvalidDataException("Top10KPlayers.json contains NUL bytes.");
             var players = JsonConvert.DeserializeObject<List<T>>(leaderboardJson, new JsonSerializerSettings { CheckAdditionalContent = true });
-            if (scoreBoardName == "Top10KPlayers") ValidateTop10kPlayers(players);
             return players;
         }
 
         public void SaveScoreBoard<T>(List<T> scoreBoard, string scoreBoardName)
         {
             string fileName = GetScoreBoardPath(scoreBoardName);
-            if (scoreBoardName == "Top10KPlayers") ValidateTop10kPlayers(scoreBoard?.Cast<Top10kPlayer>());
             BeatLeaderDataset.AtomicWrite(fileName, JsonConvert.SerializeObject(scoreBoard, serializerSettings));
         }
 
         private string GetScoreBoardPath(string scoreBoardName)
         {
-            string basePath = scoreBoardName == "Top10KPlayers"
-                ? filePathSettings.top10kPlayersPath
-                : filePathSettings.leaderboardPath;
-
-            return $"{basePath}{scoreBoardName}.json";
-        }
-
-        public Boolean LinkedDataExist()
-        {
-            return File.Exists(filePathSettings.top10kPlayersPath + "Top10KPlayers.json");
+            return Path.Combine(filePathSettings.leaderboardPath, scoreBoardName + ".json");
         }
 
         public List<SongLike> LoadLikedSongs()

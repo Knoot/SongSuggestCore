@@ -9,6 +9,7 @@ namespace SongLibraryNS
     public static class SongLibrary
     {
         private static SongLibraryInstance _activeLibrary;
+        internal static SongLibraryInstance Active => _activeLibrary;
         internal static void ClearActiveLibrary(SongLibraryInstance library)
         {
             if (library != null)

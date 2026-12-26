@@ -73,7 +73,7 @@ namespace PlayerScores
             switch (leaderboard)
             {
                 case LeaderboardType.BeatLeader: return ActivePlayer.BeatLeaderValue(id, this).Value;
-                case LeaderboardType.ScoreSaber: return ScoreSaberCurve.PP(score.Accuracy, song.starScoreSaber);
+                case LeaderboardType.ScoreSaber: return 0; // No verified PPv3 curve for this source.
                 case LeaderboardType.AccSaber: return AccSaberCurve.AP(score.Accuracy, song.complexityAccSaber);
                 case LeaderboardType.AutoBalancer: return AutoBalancerCurve.PP(score.Accuracy, song.complexityAutoBalancer);
                 default: return 0;

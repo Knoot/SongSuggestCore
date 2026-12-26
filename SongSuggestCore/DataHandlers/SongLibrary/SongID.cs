@@ -8,20 +8,26 @@
         public string UniqueID => $"{Prefix}{Value}".ToUpperInvariant();
 
         protected Song _cachedSong;
+        private SongLibraryInstance cachedLibrary;
 
         protected SongID() { }
 
         public Song GetSong()
         {
-            //Return cached song. If no song is cached attempt to retrieve it from the library, store value and return found value (can still be null if unknown in Library).
-            return _cachedSong ?? (_cachedSong = SongLibrary.SongIDToSong(this));
-            //return SongLibrary.SongIDToSong(this);
+            var library = SongLibrary.Active;
+            if (_cachedSong == null || !ReferenceEquals(library, cachedLibrary))
+            {
+                _cachedSong = library.SongIDToSong(this);
+                cachedLibrary = library;
+            }
+            return _cachedSong;
         }
 
         //For the Song Library to set the primary song in the _cachedSong
         internal void SetSong(Song song)
         {
             _cachedSong = song;
+            cachedLibrary = SongLibrary.Active;
         }
 
         public SongID(string value)
@@ -36,29 +42,24 @@
         public override bool Equals(object obj)
         { 
             if (!(obj is SongID songID)) return false;
-            return GetSong() == songID.GetSong();
+            var left = GetSong();
+            var right = songID.GetSong();
+            return left == null || right == null ? UniqueID == songID.UniqueID : left.internalID == right.internalID;
         }
 
         public static bool operator ==(SongID left, SongID right)
         {
-            return left.Equals(right);
+            return Equals(left, right);
         }
         public static bool operator !=(SongID left, SongID right)
         {
-            return !left.Equals(right);
+            return !Equals(left, right);
         }
 
         public override int GetHashCode()
         {
-            // Use the hash code from another object (assuming GetViaSongID returns an object with its own GetHashCode implementation)
-            var relatedObject = GetSong();
-            if (relatedObject == null)
-            {
-                //Possible add this to log in the future, via Static SongSuggest log.
-                //Console.WriteLine($"{UniqueString} not found in SongLibrary");
-                return base.GetHashCode(); //For some reason the song is not in the library, so we just return some random hash value that is unlinked
-            }
-            return relatedObject.GetHashCode();
+            // Preserve local/session dictionary keys across a ranked catalog swap.
+            return (GetSong()?.internalID ?? UniqueID).GetHashCode();
         }
     }
 

@@ -132,8 +132,6 @@ namespace Actions
         {
             switch (leaderboardType)
             {
-                case LeaderboardType.ScoreSaber:
-                    return songSuggest.scoreSaberScoreBoard;
                 case LeaderboardType.AccSaber:
                     return songSuggest.accSaberScoreBoard;
                 case LeaderboardType.BeatLeader:

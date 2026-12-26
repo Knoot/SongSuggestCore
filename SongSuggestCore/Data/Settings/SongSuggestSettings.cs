@@ -10,6 +10,8 @@ namespace Settings
         //Meant for UI's which need to either give an internal ID, or just a name a template.
         public string SuggestionName { get; set; } = "";
         public string PlayerID { get; set; }
+        [Newtonsoft.Json.JsonIgnore]
+        public bool RefreshScoreSaber { get; set; }
         public bool IgnorePlayedAll { get; set; } = false;
         public int IgnorePlayedDays { get; set; } = 14;
         public bool IgnoreNonImproveable { get; set; } = true;

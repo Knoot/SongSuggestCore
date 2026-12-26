@@ -21,7 +21,7 @@ using System.Globalization;
 
 namespace WebDownloading
 {
-    public class WebDownloader
+    public partial class WebDownloader
     {
         private const string InitialDataBaseUrl = "https://raw.githubusercontent.com/Knoot/SmartSongSuggest/master/TaohSongSuggest/Configuration/InitialData";
 
@@ -61,42 +61,6 @@ namespace WebDownloading
             //_ScoreSaberThrottler = new Throttler() { callPerPeriod = 20, callPeriodSeconds = 6 }; //400/60
             _BeatLeaderThrottler = new Throttler() { callPerPeriod = 50, callPeriodSeconds = 11 }; //50/10
             _AccSaberReloadedThrottler = new Throttler() { callPerPeriod = 100, callPeriodSeconds = 16 }; //400/60
-        }
-
-        //Generic web puller for scores (starts page 1, page 0 and 1 gives same results)
-        public virtual PlayerScoreCollection GetScoreSaberPlayerScores(String playerID, String sorting, int count, int page)
-        {
-            try
-            {
-                _ScoreSaberThrottler.Call();
-                //https://scoresaber.com/api/player/76561197993806676/scores?limit=20&sort=recent&page=2
-                String scoresJSON = client.DownloadString("https://scoresaber.com/api/player/" + playerID + "/scores?limit=" + count + "&sort=" + sorting + "&page=" + page);
-                return JsonConvert.DeserializeObject<PlayerScoreCollection>(scoresJSON, serializerSettings);
-            }
-            catch (Exception ex)
-            {
-                string path = $"https://scoresaber.com/api/player/{playerID}/scores?limit={count}&sort={sorting}&page={page}";
-                songSuggest.log?.WriteLine($"Error on user: {playerID} page: {page}\nPath:{path}\n{ex.Message}");
-            }
-            return new PlayerScoreCollection();
-        }
-
-        //Generic web puller for top players (starts page 1, page 0 and 1 gives same results)
-        public PlayerCollection GetPlayers(int page)
-        {
-            try
-            {
-                _ScoreSaberThrottler.Call();
-                //https://scoresaber.com/api/players?page=2
-                String playersJSON = client.DownloadString("https://scoresaber.com/api/players?page=" + page);
-                return JsonConvert.DeserializeObject<PlayerCollection>(playersJSON, serializerSettings);
-
-            }
-            catch
-            {
-                songSuggest.log?.WriteLine("Error on " + page);
-            }
-            return new PlayerCollection();
         }
 
         //Generic web puller for song leaderboards general data via Hash and Difficulty
@@ -642,34 +606,10 @@ namespace WebDownloading
             return new List<Top10kPlayer>();
         }
 
-        public virtual FilesMeta GetFilesMeta()
+        internal virtual byte[] GetCatalogFile(string file)
         {
-            songSuggest.status = "Getting Files.meta";
-            //Let us check meta for updates.
-            string webPath = $"{InitialDataBaseUrl}/Files.meta";
-            string metaInfo = client.DownloadString(webPath);
-            return JsonConvert.DeserializeObject<FilesMeta>(metaInfo, serializerSettings);
-        }
-
-        public List<Song> GetSongLibrary()
-        {
-            songSuggest.status = "Downloading Song Library";
-            //Song Library pull
-            string webPath = $"{InitialDataBaseUrl}/SongLibrary.json";
-            //Download the file to a tmp file, add contents, and delete tmp when done.
-            string songLibraryInfo = client.DownloadString(webPath);
-            List<Song> songLibrary = JsonConvert.DeserializeObject<List<Song>>(songLibraryInfo, serializerSettings);
-            return songLibrary;
-        }
-
-        public virtual List<Top10kPlayer> GetTop10kPlayers()
-        {
-            songSuggest.status = "Downloading Top10KPlayers.json";
-            //Top 10k Download
-            //where to get the files from
-            string webPath = $"{InitialDataBaseUrl}/Top10KPlayers.json";
-            string downloadString = client.DownloadString(webPath);
-            return FileHandling.FileHandler.ParseTop10kPlayers(downloadString);
+            using (var request = new RequestClient())
+                return request.DownloadData($"{InitialDataBaseUrl}/RankedCatalog/{file}");
         }
 
         internal Playlist LoadWebURL(string weblink)

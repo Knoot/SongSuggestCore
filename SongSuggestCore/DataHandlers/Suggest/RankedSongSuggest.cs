@@ -587,7 +587,7 @@ namespace Actions
             }
         }
 
-        private bool SongMatchesMetadataFilters(Song song, FilterSettings filterSettings)
+        internal static bool SongMatchesMetadataFilters(Song song, FilterSettings filterSettings)
         {
             if (song == null) return false;
             if (filterSettings.ignoreOneSaber && string.Equals(song.characteristic, "OneSaber", StringComparison.OrdinalIgnoreCase)) return false;
@@ -599,12 +599,12 @@ namespace Actions
                 && IsInActiveRange(song.starBeatLeader, filterSettings.minBeatLeaderStars, filterSettings.maxBeatLeaderStars);
         }
 
-        private bool IsInActiveRange(double value, double min, double max)
+        private static bool IsInActiveRange(double value, double min, double max)
         {
             bool hasMin = min > 0;
             bool hasMax = max > 0;
             if (!hasMin && !hasMax) return true;
-            if (value <= 0) return false;
+            if (!(value > 0) || double.IsInfinity(value)) return false;
             if (hasMin && value < min) return false;
             if (hasMax && value > max) return false;
             return true;

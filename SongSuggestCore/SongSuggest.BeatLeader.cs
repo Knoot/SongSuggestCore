@@ -35,18 +35,23 @@ namespace SongSuggestNS
                 beatLeaderScoreBoard = new Top10kPlayers { songSuggest = this, FormatName = "BeatLeader PPv4" };
                 return;
             }
-            var songs = songLibrary.UIDStringToSong.Values.Distinct().ToList();
-            foreach (var song in songs.Where(s => (s.songCategory & SongCategory.BeatLeader) != 0))
+            if (catalog == null)
             {
-                song.songCategory &= ~SongCategory.BeatLeader;
-                song.starBeatLeader = song.starAccBeatLeader = song.starPassBeatLeader = song.starTechBeatLeader = 0;
-                song.beatLeaderID = null;
+                var songs = songLibrary.UIDStringToSong.Values.Distinct().ToList();
+                foreach (var song in songs.Where(s => (s.songCategory & SongCategory.BeatLeader) != 0))
+                {
+                    song.songCategory &= ~SongCategory.BeatLeader;
+                    song.starBeatLeader = song.starAccBeatLeader = song.starPassBeatLeader = song.starTechBeatLeader = 0;
+                    song.beatLeaderID = null;
+                }
+                songLibrary.ResetLibraryLinks();
+                foreach (var song in BeatLeaderData.Songs) songLibrary.UpsertSong(song);
+                songLibrary.Save();
             }
-            songLibrary.ResetLibraryLinks();
-            foreach (var song in BeatLeaderData.Songs) songLibrary.UpsertSong(song);
-            songLibrary.Save();
             status = "Loading BeatLeader recommendation data";
-            var known = new HashSet<string>(BeatLeaderData.Songs.Select(s => s.id));
+            var known = new HashSet<string>(BeatLeaderData.Songs.Where(s =>
+                songLibrary.UIDStringToSong.TryGetValue(InternalID.GetUID(Song.GetInternalID(s.mode, s.difficulty, s.hash)), out var map) &&
+                map.beatLeaderID == s.id && (map.songCategory & SongCategory.BeatLeader) != 0).Select(s => s.id));
             string inputKey = GetBeatLeaderBoardCacheKey(known);
             if (!TryLoadBeatLeaderBoard(inputKey))
                 RebuildBeatLeaderBoard(known, inputKey);
@@ -121,7 +126,7 @@ namespace SongSuggestNS
                 : Array.Empty<string>();
             return JsonConvert.SerializeObject(new
             {
-                Format = 1,
+                Format = 2, Catalog = catalog?.Revision,
                 manifest.SchemaVersion, manifest.PpModelVersion, manifest.Context, manifest.Revision,
                 Hashes = manifest.Hashes.OrderBy(pair => pair.Key, StringComparer.Ordinal),
                 FilterBias = filterBias,

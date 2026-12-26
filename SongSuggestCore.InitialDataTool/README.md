@@ -29,7 +29,10 @@ dotnet run --project .\SongSuggestCore\SongSuggestCore.InitialDataTool -- `
   --beatsaver-metadata --beatsaver-max 100
 ```
 
-`--scoresaber-top10k` refreshes `Top10KPlayers.json` from ScoreSaber and is intentionally separate because it performs a long crawl over player score pages.
+ScoreSaber PPv3 uses the player's v2 suggestions and PBs. No ScoreSaber population
+is collected or packaged. The legacy song commands above update the original
+library for older clients. They do not regenerate the separate PPv3 snapshot in
+RankedCatalog. Keep its JSON and SHA-256 manifest together.
 
 BeatSaver hash lookups are spaced at least one second apart per downloader, including
 in full-throttle mode. This is a conservative client policy, not a documented server
@@ -39,16 +42,6 @@ invalid. A persistent 429 or a requested wait longer than ten minutes stops the
 update rather than silently skipping the remaining metadata. Other errors still
 log details and skip the affected hash. An interrupted metadata pass may need to
 be run again; it is saved at the end of the pass.
-
-Run it separately:
-
-```powershell
-dotnet run --project .\SongSuggestCore\SongSuggestCore.InitialDataTool -- `
-  --initial-data-dir .\SmartSongSuggest\TaohSongSuggest\Configuration\InitialData `
-  --scoresaber-top10k
-```
-
-Use `--large-top10k-update` with `--scoresaber-top10k` when the refreshed top-player data should bump the major `top10kVersion` and `songLibraryVersion`.
 
 ## BeatLeader PPv4.1
 
@@ -101,8 +94,7 @@ allowed, but no matching reference results aborts the update. This is a sample
 check, not a full audit of every population score.
 
 The first successful export of a new PP model automatically uses a major song-library bump.
-Later runs use the requested normal version policy. This does not refresh
-ScoreSaber Top10K or change its version.
+Later runs use the requested normal version policy.
 
 Existing BL user PP caches are invalidated once per model/context/dataset revision
 and downloaded transactionally in noMods. Local accuracy/history is preserved.

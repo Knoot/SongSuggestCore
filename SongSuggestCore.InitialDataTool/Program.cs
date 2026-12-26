@@ -1,6 +1,5 @@
 using Actions;
 using Data;
-using LinkedData;
 using Settings;
 using SongSuggestNS;
 
@@ -28,7 +27,6 @@ try
     {
         songLibraryPath = "",
         leaderboardPath = "",
-        top10kPlayersPath = "",
         filesDataPath = "",
         activePlayerDataPath = cacheDir,
         bannedSongsPath = cacheDir,
@@ -58,13 +56,6 @@ try
     if (options.UpdateScoreSaberSongs)
     {
         core.UpdateScoreSaberRankedSongLibrary();
-    }
-
-    if (options.UpdateScoreSaberTop10k)
-    {
-        var refresh = new Top10kRefresh { songSuggest = core };
-        Top10kPlayers fullInfoPlayers = null;
-        refresh.ComparativeBestTop10kPlayerDataPuller(ref fullInfoPlayers, options.LargeTop10kUpdate);
     }
 
     if (options.UpdateBeatLeader) core.RefreshBeatLeaderData(options.ForceBeatLeader);
@@ -107,14 +98,12 @@ internal sealed class InitialDataToolOptions
         "InitialData"));
 
     public bool UpdateScoreSaberSongs { get; private set; }
-    public bool UpdateScoreSaberTop10k { get; private set; }
     public bool UpdateBeatLeader { get; private set; }
     public bool ForceBeatLeader { get; private set; }
     public bool UpdateAccSaber { get; private set; }
     public bool UpdateBeatSaverMetadata { get; private set; }
     public bool OnlyMissingBeatSaverMetadata { get; private set; } = true;
     public int MaxBeatSaverMetadataSongs { get; private set; }
-    public bool LargeTop10kUpdate { get; private set; }
     public bool LargeSongLibraryUpdate { get; private set; }
     public bool BumpSongLibraryVersionOnly { get; private set; }
     public bool BumpSongLibraryVersion =>
@@ -145,9 +134,6 @@ internal sealed class InitialDataToolOptions
                 case "--scoresaber-songs":
                     options.UpdateScoreSaberSongs = true;
                     break;
-                case "--scoresaber-top10k":
-                    options.UpdateScoreSaberTop10k = true;
-                    break;
                 case "--beatleader":
                     options.UpdateBeatLeader = true;
                     break;
@@ -165,9 +151,6 @@ internal sealed class InitialDataToolOptions
                     break;
                 case "--beatsaver-max":
                     options.MaxBeatSaverMetadataSongs = int.Parse(ReadValue(args, ref i, arg));
-                    break;
-                case "--large-top10k-update":
-                    options.LargeTop10kUpdate = true;
                     break;
                 case "--large-song-library-update":
                     options.LargeSongLibraryUpdate = true;
@@ -200,8 +183,6 @@ SongSuggestCore InitialData update tool
 Options:
   --initial-data-dir <path>    InitialData directory. Defaults to SmartSongSuggest/TaohSongSuggest/Configuration/InitialData under current directory.
   --scoresaber-songs           Refresh ScoreSaber ranked songs in SongLibrary.json.
-  --scoresaber-top10k          Refresh Top10KPlayers.json from ScoreSaber. This is very long.
-  --large-top10k-update        Bump major versions during --scoresaber-top10k.
   --bump-song-library-version  Bump minor songLibraryVersion without refreshing data.
   --large-song-library-update  Bump major songLibraryVersion for song data updates. Default is minor.
   --beatleader                 Refresh BeatLeader leaderboard and SongLibrary.json data.
