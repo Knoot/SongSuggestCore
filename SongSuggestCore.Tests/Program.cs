@@ -25,6 +25,7 @@ CacheRecoveryTests.Run(Check, Throws);
 ScoreSaberRefreshTests.Run(Check);
 ScoreSaberSuggestionTests.Run(Check, Throws);
 BeatSaverRetryTests.Run(Check);
+await CatalogExportTests.Run(Check, Throws);
 PlayedScoreOwnershipTests.Run(Check);
 BeatLeaderMapRating Rating(JToken fixture)
 {
@@ -396,6 +397,7 @@ try
     request.UseLocalScores = false;
     runtime.GenerateSongSuggestions(request);
     Check(runtime.songSuggest.songSuggestIDs.Count == 3 && runtime.LastOperationError == null, "Retry failed");
+    OnDemandBeatLeaderTests.Run(root, transport, Check, Throws);
 
     var beforeCorruption = core.BeatLeaderData.Manifest;
     string manifestBeforeCorruption = File.ReadAllText(manifestPath);

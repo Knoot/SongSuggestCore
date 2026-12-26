@@ -20,8 +20,9 @@ internal static class ScoreSaberSuggestionTests
         internal override JObject GetPersonalBests(string owner, int page) { Pages++; throw new IOException(); }
         internal override byte[] GetCatalogFile(string file)
         {
-            if (file.EndsWith(".meta")) { Checks++; return Catalog.Manifest; }
-            return Catalog.Library;
+            if (file == "SongLibrary.meta") { Checks++; return Catalog.Manifest; }
+            if (file == "SongLibrary.json") return Catalog.Library;
+            throw new InvalidOperationException("Unexpected ranked catalog path: " + file);
         }
     }
 
@@ -225,6 +226,15 @@ internal static class ScoreSaberSuggestionTests
             api.Catalog.Library[0] = 0;
             check(Generate().Unmatched == 1 && core.CatalogWarning != null, "Bad catalog replaced valid revision");
             check(warnings.Last().Contains("Catalog update failed"), "Failed catalog update not logged");
+            // A server rollback can even predate the installed bundle. It must survive restart.
+            var newerBundle = Snapshot([a, b, c, bl, missing], 4);
+            File.WriteAllBytes(Path.Combine(dir.FullName, "SongLibrary.meta"), newerBundle.Manifest);
+            File.WriteAllBytes(Path.Combine(dir.FullName, "SongLibrary.json"), newerBundle.Library);
+            core = Start();
+            api.Catalog = ranked;
+            check(Generate().Unmatched == 2, "Older server-selected catalog was ignored");
+            core = Start();
+            check(!core.songLibrary.UIDStringToSong.ContainsKey(new ScoreSaberID { Value = "5" }.UniqueID), "Restart undid catalog rollback");
             api.Reply = () => """{"playNext":[],"improve":[]}""";
             playlist = File.ReadAllText(path);
             check(Generate().Predictions.Count == 0 && File.ReadAllText(path) == playlist, "Empty server list replaced export");

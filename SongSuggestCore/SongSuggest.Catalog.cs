@@ -72,6 +72,7 @@ namespace SongSuggestNS
     public partial class SongSuggest
     {
         private RankedCatalog catalog;
+        private string bundledCatalogRevision;
         private DateTime nextCatalogCheck;
         private string CatalogRoot => Path.Combine(fileHandler.filePathSettings.songLibraryPath, "RankedCatalog");
         private string CatalogCache => Path.Combine(fileHandler.filePathSettings.songLibraryPath, "RankedCatalogCache");
@@ -87,11 +88,16 @@ namespace SongSuggestNS
                 if (!File.Exists(path)) continue;
                 try
                 {
-                    var candidate = RankedCatalog.Parse(File.ReadAllText(path));
-                    if (catalog != null && catalog.GeneratedAtUtc >= candidate.GeneratedAtUtc) continue;
+                    string json = File.ReadAllText(path);
+                    var candidate = RankedCatalog.Parse(json);
+                    // The last server-selected generation may be a deliberate rollback.
+                    // Older cache files use their generation date until the next activation.
+                    if (catalog != null && catalog.GeneratedAtUtc >= candidate.GeneratedAtUtc &&
+                        (string)Newtonsoft.Json.Linq.JObject.Parse(json)["selectedOverBundle"] != catalog.Revision) continue;
                     string file = dir == CatalogRoot ? "SongLibrary.json" : candidate.Revision + ".json";
                     selected = candidate.Validate(File.ReadAllBytes(Path.Combine(dir, file)));
                     catalog = candidate;
+                    if (dir == CatalogRoot) bundledCatalogRevision = candidate.Revision;
                 }
                 catch (Exception e) when (e is IOException || e is InvalidDataException || e is JsonException || e is UnauthorizedAccessException)
                 { log?.WriteLine("Rejected ranked catalog: " + e.Message); }
@@ -115,20 +121,22 @@ namespace SongSuggestNS
                 string json = Encoding.UTF8.GetString(webDownloader.GetCatalogFile("SongLibrary.meta"));
                 var candidate = RankedCatalog.Parse(json);
                 CatalogWarning = null;
-                if (candidate.Revision == catalog.Revision || candidate.GeneratedAtUtc <= catalog.GeneratedAtUtc) return;
+                if (candidate.Revision == catalog.Revision) return;
                 var bytes = webDownloader.GetCatalogFile("SongLibrary.json");
                 var maps = candidate.Validate(bytes);
                 var library = new SongLibraryInstance { songSuggest = this };
                 library.SetLibrary(maps);
                 BeatLeaderDataset.AtomicWrite(Path.Combine(CatalogCache, candidate.Revision + ".json"), Encoding.UTF8.GetString(bytes));
-                BeatLeaderDataset.AtomicWrite(Path.Combine(CatalogCache, "SongLibrary.meta"), json);
+                var selection = Newtonsoft.Json.Linq.JObject.Parse(json);
+                selection["selectedOverBundle"] = bundledCatalogRevision;
+                BeatLeaderDataset.AtomicWrite(Path.Combine(CatalogCache, "SongLibrary.meta"), selection.ToString());
                 catalog = candidate;
                 songLibrary = library;
                 if (ReferenceEquals(MainInstance, this)) library.SetActive();
                 activePlayer?.CachedRankings.Clear();
                 if (songBanning != null) songBanning.bannedSongs = UpdateOldRecords(songBanning.bannedSongs);
                 if (songLiking != null) songLiking.likedSongs = UpdateOldRecords(songLiking.likedSongs);
-                if (CoreSettings.UseBeatLeaderLeaderboard) PrepareBeatLeaderBoard();
+                if (CoreSettings.UseBeatLeaderLeaderboard && BeatLeaderData.Manifest != null) PrepareBeatLeaderBoard();
             }
             catch (Exception e) when (e is IOException || e is InvalidDataException || e is System.Net.WebException ||
                 e is UnauthorizedAccessException || e is JsonException)

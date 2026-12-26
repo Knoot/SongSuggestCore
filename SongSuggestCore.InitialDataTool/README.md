@@ -34,7 +34,25 @@ is collected or packaged. The legacy song commands above update the original
 library for older clients. They do not regenerate the separate PPv3 snapshot in
 RankedCatalog. Keep its JSON and SHA-256 manifest together.
 
-BeatSaver hash lookups are spaced at least one second apart per downloader, including
+## Ranked catalog
+
+From the workspace root, export to a new directory outside the game:
+
+```powershell
+dotnet run --project SongSuggestCore/SongSuggestCore.InitialDataTool -c Release -- catalog full SmartSongSuggest/TaohSongSuggest/Configuration/InitialData/RankedCatalog .local/catalog/full
+dotnet run --project SongSuggestCore/SongSuggestCore.InitialDataTool -c Release -- catalog incremental .local/catalog/full .local/catalog/next
+dotnet run --project SongSuggestCore/SongSuggestCore.InitialDataTool -c Release -- catalog full SmartSongSuggest/TaohSongSuggest/Configuration/InitialData/RankedCatalog .local/catalog/replay --replay .local/catalog/full.work/capture
+```
+
+Both modes read both ranked pools. Full checks every version against BeatSaver in batches of up to 50 hashes. Incremental checks additions and missing filter values. A missing version is confirmed by a single-hash lookup. Review `report.json` for changes, unresolved metadata and service requests. `SongLibrary.meta` identifies the verified JSON by its SHA-256. An unchanged snapshot retains its revision and generation date.
+
+Supply the previous verified directory as input. For a first import from a copy of a legacy SongLibrary without a manifest, add `--legacy-input`. To resume an interrupted full export, rerun with the same input and output. The sibling `.work` directory holds per-version checkpoints, API captures and failure diagnostics. A completed candidate appears at the output path only after Core validates it.
+
+The manual Actions workflow runs in `Knoot/SmartSongSuggest` with read-only permissions. It checks out `Knoot/SongSuggestCore:master` by default and records the resolved commit in the run summary and in `core-commit.txt` alongside the review artifact. Supply that full SHA at dispatch to repeat a run with the same exporter. Both seed files come from `master:TaohSongSuggest/Configuration/InitialData/RankedCatalog` in SmartSongSuggest. The client reads `SongLibrary.meta` and `SongLibrary.json` from that same directory.
+
+## Legacy BeatSaver metadata command
+
+Single-hash lookups are spaced at least one second apart per downloader, including
 in full-throttle mode. This is a conservative client policy, not a documented server
 quota. HTTP 429 retries the same hash up to three times, respecting `Retry-After`
 (seconds or HTTP-date), or waiting 30/60/120 seconds when the header is absent or
@@ -53,7 +71,7 @@ The model change rejects old dataset manifests and pending checkpoints even if
 their server timestamp matches. Old BL user PP requires a successful full refresh;
 Local accuracy, modifiers and dates, and SS/Acc caches are preserved.
 
-Run once before packaging the PPv4 release:
+To explicitly generate a standalone PPv4 dataset:
 
 ```powershell
 dotnet run --project .\SongSuggestCore\SongSuggestCore.InitialDataTool -- `
@@ -73,19 +91,17 @@ checkpoint can be reused for the same server revision. Old partial checkpoints
 are not reused. `--force-beatleader` rebuilds everything. A changed server revision
 requires a new consistent snapshot; never override a snapshot/rating mismatch.
 
-The game client runs the existing update during background initialization, no
-earlier than 10 seconds after SmartSongSuggest initialization starts. It still
-applies the update in that launch; there is no next-session activation rule.
-The Unity main thread does not wait on the delay, but SmartSongSuggest readiness
-still waits for initialization. This delay does not apply to InitialDataTool.
+The game client loads the ranked catalog at startup. The first request that needs
+BL player or recommendation data loads a verified local generation or downloads one.
+With automatic BL updates enabled it also checks an existing generation on first use.
+A failed download can be retried on the next request.
 
 The persistent output contains `BeatLeaderDataset.meta` and immutable generations
 in `BeatLeaderData/<generation>/` (ratings, population, and source songs). The
 manifest is committed last and contains SHA-256 hashes. A derived
 `BeatLeaderLeaderboard.json` is also generated for the existing recommendation
 algorithm. These files are no longer stored in the tool's temporary directory.
-Do not copy only Files.meta or only the ratings file. The release script packages
-the manifest and its complete generation and refuses missing/corrupt PPv4 data.
+The release ZIP contains the starter ranked catalog. BL generations belong to the runtime cache.
 Before commit, the updater compares computed stars and official PP on reference
 maps and samples top/middle/bottom supported population profiles. Each sampled
 profile must contain unchanged results agreeing with its snapshot, and its live

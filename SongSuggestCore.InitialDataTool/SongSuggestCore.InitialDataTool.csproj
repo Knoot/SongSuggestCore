@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SongSuggestCore\SongSuggestCore.csproj" />
+    <InternalsVisibleTo Include="SongSuggestCore.Tests" />
   </ItemGroup>
 
 </Project>

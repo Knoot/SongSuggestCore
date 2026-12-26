@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SongSuggestCore\SongSuggestCore.csproj" />
+    <ProjectReference Include="..\SongSuggestCore.InitialDataTool\SongSuggestCore.InitialDataTool.csproj" />
     <None Include="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

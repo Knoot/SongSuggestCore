@@ -3,6 +3,12 @@ using Data;
 using Settings;
 using SongSuggestNS;
 
+if (args.FirstOrDefault() == "catalog")
+{
+    try { return await CatalogExport.Run(args.Skip(1).ToArray()); }
+    catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+}
+
 var options = InitialDataToolOptions.Parse(args);
 if (options.ShowHelp)
 {
@@ -179,6 +185,8 @@ internal sealed class InitialDataToolOptions
     {
         Console.WriteLine("""
 SongSuggestCore InitialData update tool
+
+  catalog <full|incremental> <input-directory> <new-output-directory> [--replay <capture-directory>]
 
 Options:
   --initial-data-dir <path>    InitialData directory. Defaults to SmartSongSuggest/TaohSongSuggest/Configuration/InitialData under current directory.

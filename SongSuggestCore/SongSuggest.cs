@@ -111,7 +111,7 @@ namespace SongSuggestNS
             fileHandler.CreatePaths();
             status = "Loading local BeatLeader data";
             BeatLeaderData = new BeatLeaderDataset(this);
-            BeatLeaderData.Load();
+            if (!DeferBeatLeaderData) BeatLeaderData.Load();
 
             webDownloader = new WebDownloader { songSuggest = this };
             if (CoreSettings.MaxWebRequests) webDownloader.FullThrottle();
@@ -123,7 +123,7 @@ namespace SongSuggestNS
             //Validate file versions and checks for new data.
             if (CoreSettings.ValidateCacheFilesOnInitialize) ValidateCacheFiles(startupTimer);
 
-            if (CoreSettings.LoadRuntimeDataOnInitialize && CoreSettings.UseBeatLeaderLeaderboard &&
+            if (!DeferBeatLeaderData && CoreSettings.LoadRuntimeDataOnInitialize && CoreSettings.UseBeatLeaderLeaderboard &&
                 BeatLeaderData.Manifest == null && CoreSettings.ValidateCacheFilesOnInitialize)
             {
                 try { EnsureBeatLeaderCache(snapshotAlreadyChecked: true); }
@@ -172,7 +172,7 @@ namespace SongSuggestNS
             autoBalancerScoreBoard = LoadOptionalBoard("Auto Balancer", "AutoBalancerLeaderboardData");
 
             //Load the BeatLeader leaderboard if active.
-            if (CoreSettings.UseBeatLeaderLeaderboard) PrepareBeatLeaderBoard();
+            if (!DeferBeatLeaderData && CoreSettings.UseBeatLeaderLeaderboard) PrepareBeatLeaderBoard();
 
             status = "Preparing Players Song History";
             activePlayer = new ActivePlayer(activePlayerID, this);
@@ -265,7 +265,7 @@ namespace SongSuggestNS
                 }
 
                 //Perform Beatleader Updates if active (May update the filesmeta version for its data if needed, so this is done after check with GIT data).
-                if (CoreSettings.UpdateBeatLeaderLeaderboard)
+                if (!DeferBeatLeaderData && CoreSettings.UpdateBeatLeaderLeaderboard)
                 {
                     WaitForBeatLeaderStartupCheck(startupTimer);
                     try { BeatLeaderData.Refresh(force: false, snapshotAlreadyChecked: true); }
@@ -300,6 +300,7 @@ namespace SongSuggestNS
                         return;
                     }
                     CheckRankedCatalog(false);
+                    if (settings.Leaderboard == LeaderboardType.BeatLeader) LoadRequestedBeatLeaderData();
                     var board = settings.Leaderboard == LeaderboardType.BeatLeader ? beatLeaderScoreBoard :
                         settings.Leaderboard == LeaderboardType.AccSaber ? accSaberScoreBoard : autoBalancerScoreBoard;
                     if (board == null || board.top10kPlayers.Count == 0)
@@ -345,9 +346,11 @@ namespace SongSuggestNS
                     CheckOwner(settings.scoreSaberID);
                     CheckRankedCatalog(false);
                     CoreSettings.UserID = settings.scoreSaberID;
+                    var selected = settings.playedSongCategories | settings.unplayedSongCategories;
+                    if (CoreSettings.UseBeatLeaderLeaderboard && (selected == 0 || (selected & SongCategory.BeatLeader) != 0))
+                        LoadRequestedBeatLeaderData();
                     RefreshActivePlayer();
 
-                    var selected = settings.playedSongCategories | settings.unplayedSongCategories;
                     const SongCategory ssHistory = SongCategory.ScoreSaber | SongCategory.AccSaberTrue |
                         SongCategory.AccSaberStandard | SongCategory.AccSaberTech | SongCategory.AutoBalancer;
                     if ((selected & ssHistory) != 0 && !activePlayer.ActiveScoreLocations.Contains(ScoreLocation.ScoreSaber))

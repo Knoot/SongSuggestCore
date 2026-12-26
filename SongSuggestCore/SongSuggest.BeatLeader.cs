@@ -19,6 +19,28 @@ namespace SongSuggestNS
         private readonly object operationLock = new object();
         public string LastOperationError { get; private set; }
 
+        private bool DeferBeatLeaderData => CoreSettings.RequireRankedCatalog && CoreSettings.LoadRuntimeDataOnInitialize;
+
+        // Invoked under operationLock when a request consumes BL player or recommendation data.
+        private void LoadRequestedBeatLeaderData()
+        {
+            if (!DeferBeatLeaderData || beatLeaderScoreBoard != null) return;
+            status = "Loading BeatLeader data";
+            if (BeatLeaderData.Manifest == null) BeatLeaderData.Load();
+            if (BeatLeaderData.Manifest == null)
+                EnsureBeatLeaderCache(snapshotAlreadyChecked: true);
+            else if (CoreSettings.UpdateBeatLeaderLeaderboard)
+            {
+                try { BeatLeaderData.Refresh(force: false, snapshotAlreadyChecked: true); }
+                catch (Exception ex)
+                {
+                    CoreSettings.Warning?.Invoke("BeatLeader update failed; using the verified local generation. " + ex.GetType().Name);
+                }
+            }
+            try { ApplyBeatLeaderDataset(); }
+            catch { beatLeaderScoreBoard = null; throw; }
+        }
+
         public void RefreshBeatLeaderData(bool force = false)
         {
             lock (operationLock)
