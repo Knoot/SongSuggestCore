@@ -28,7 +28,9 @@ namespace ActivePlayerData
         }
 
         //Loads all the cached data on the active player, and clears any that is outdated.
-        public void Load()
+        public void Load() => Load(clearOutdatedScores: true);
+
+        internal void Load(bool clearOutdatedScores)
         {
             if (PlayerID == "-1") return;
 
@@ -36,7 +38,7 @@ namespace ActivePlayerData
             foreach (IPlayerScores playerScores in scores.Values)
             {
                 playerScores.Load();
-                playerScores.ClearIfOutdated();
+                if (clearOutdatedScores) playerScores.ClearIfOutdated();
             }
 
             CachedRankings.Clear();

@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using Data;
 using PlayerScores;
 using System.Linq;
+using System.Threading;
 using PlaylistNS;
 using Newtonsoft.Json.Linq;
 using BeatSaverJson;
@@ -24,7 +25,7 @@ namespace SongSuggestNS
         //Static Version Info based on a SemVer.
         private static int _semVerMajor = 2;
         private static int _semVerMinor = 5;
-        private static int _semVerPatch = 4;
+        private static int _semVerPatch = 5;
 
         //2.3.10: Fix crash when last suggest lists a song that has been deranked. (null reference return on the ID from SongLibrary)
         //2.3.11: Add AccSaberReloaded leaderboard sync.
@@ -235,14 +236,14 @@ namespace SongSuggestNS
             return songLikes;
         }
 
-        private void SetActiveLocations()
+        private void SetActiveLocations(ActivePlayer player)
         {
-            activePlayer.ActiveScoreLocations.Clear();
-            if (CoreSettings.UseScoreSaberLeaderboard || CoreSettings.UseAccSaberLeaderboard) activePlayer.ActiveScoreLocations.Add(ScoreLocation.ScoreSaber);
-            if (CoreSettings.UseBeatLeaderLeaderboard) activePlayer.ActiveScoreLocations.Add(ScoreLocation.BeatLeader);
+            player.ActiveScoreLocations.Clear();
+            if (CoreSettings.UseScoreSaberLeaderboard || CoreSettings.UseAccSaberLeaderboard) player.ActiveScoreLocations.Add(ScoreLocation.ScoreSaber);
+            if (CoreSettings.UseBeatLeaderLeaderboard) player.ActiveScoreLocations.Add(ScoreLocation.BeatLeader);
 
             //Session Scores should always be active.
-            activePlayer.ActiveScoreLocations.Add(ScoreLocation.SessionScores);
+            player.ActiveScoreLocations.Add(ScoreLocation.SessionScores);
         }
 
         //Validate CacheFiles and download new versions if available.
@@ -354,12 +355,13 @@ namespace SongSuggestNS
 
         public void AddLocalScore(SongID songID, double accuracy, string modifiers)
         {
-            lock (operationLock)
-            {
-            //log?.WriteLine($"Local Score Modifiers: {modifiers}");
+            lock (operationLock) SaveLocalScore(songID, accuracy, modifiers);
+        }
+
+        private void SaveLocalScore(SongID songID, double accuracy, string modifiers)
+        {
             localScores.AddScore(songID, accuracy, modifiers);
             if (localScores.updated) localScores.Save();
-            }
         }
 
         public void AddSessionScore(SongID songID, double accuracy, string modifiers)
@@ -371,33 +373,71 @@ namespace SongSuggestNS
             }
         }
 
-        //Makes sure the active players data is updated (Load Cache, Reset Cache if needed, Download new data from web).
-        //If playerID is -1 do nothing.
+        // The game supplies the owner of the completed play. This path only uses disk caches.
+        public bool TryRecordPlayedScore(string playerID, SongID songID, double accuracy, string modifiers, bool recordLocal)
+        {
+            if (string.IsNullOrWhiteSpace(playerID) || playerID == "-1") return false;
+
+            lock (operationLock)
+            {
+                BindActivePlayer(playerID, clearOutdatedScores: false);
+                CoreSettings.UserID = playerID;
+
+                sessionScores.AddScore(songID, accuracy, modifiers);
+                if (recordLocal) SaveLocalScore(songID, accuracy, modifiers);
+                return true;
+            }
+        }
+
+        private void BindActivePlayer(string playerID, bool clearOutdatedScores)
+        {
+            if (activePlayer?.PlayerID == playerID) return;
+
+            var player = new ActivePlayer(playerID, this);
+            player.Load(clearOutdatedScores);
+            SetActiveLocations(player);
+            activePlayer = player;
+        }
+
+        // Loads the active player's cache and refreshes enabled score sources from the web.
         public void RefreshActivePlayer()
         {
-            if (activePlayerID == "-1") return;
-
-            if (activePlayer.PlayerID != activePlayerID)
+            lock (operationLock)
             {
-                activePlayer = new ActivePlayer(activePlayerID, this);
-                activePlayer.Load();
+                if (activePlayerID == "-1") return;
+
+                BindActivePlayer(activePlayerID, clearOutdatedScores: true);
+
+                // Import the legacy local cache after resolving the player.
+                if (File.Exists(fileHandler.filePathSettings.activePlayerDataPath + "Local Scores.json"))
+                    localScores.ImportOldLocalScores();
+
+                SetActiveLocations(activePlayer);
+                log?.WriteLine($"Refreshing player: {activePlayerID}");
+                activePlayer.Refresh();
+                log?.WriteLine("Refreshed player");
             }
-
-            //Check if there is a localCache file without player ID, and if add the data to the current active players data.
-            if (File.Exists(fileHandler.filePathSettings.activePlayerDataPath + $"Local Scores.json"))
-                ((LocalPlayerScoreManager)activePlayer.GetScoreLocation(ScoreLocation.LocalScores)).ImportOldLocalScores();
-
-            SetActiveLocations();
-            log?.WriteLine($"Refreshing player: {activePlayerID}");
-            activePlayer.Refresh();
-            log?.WriteLine($"Refreshed player");
-            //ActivePlayerRefreshData activePlayerRefreshData = new ActivePlayerRefreshData { songSuggest = this };
-            //activePlayerRefreshData.RefreshActivePlayer();
-
-            //if (_coreSettings.UseBeatLeaderLeaderboard) beatLeaderScores.Refresh();
         }
 
         //Support Functions for RankPlate
+
+        public bool TryGetRankPlateData(SongID songID, out string rank, out string count, out string rating)
+        {
+            rank = count = rating = "";
+            // The main thread can leave the plate hidden while a background operation owns the data.
+            if (!Monitor.TryEnter(operationLock)) return false;
+            try
+            {
+                rank = GetSongRanking(songID);
+                count = GetSongRankingCount();
+                rating = GetAPString(songID);
+                return true;
+            }
+            finally
+            {
+                Monitor.Exit(operationLock);
+            }
+        }
 
         //Get the placement of a specific song in last RankedSongSuggest, "" if not given a rank.
         //Can be removed when 1.38+ is default.
