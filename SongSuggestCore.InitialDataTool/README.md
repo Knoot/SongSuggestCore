@@ -48,7 +48,9 @@ Both modes read both ranked pools. Full checks every version against BeatSaver i
 
 Supply the previous verified directory as input. For a first import from a copy of a legacy SongLibrary without a manifest, add `--legacy-input`. To resume an interrupted full export, rerun with the same input and output. The sibling `.work` directory holds per-version checkpoints, API captures and failure diagnostics. A completed candidate appears at the output path only after Core validates it.
 
-The manual Actions workflow runs in `Knoot/SmartSongSuggest` with read-only permissions. It checks out `Knoot/SongSuggestCore:master` by default and records the resolved commit in the run summary and in `core-commit.txt` alongside the review artifact. Supply that full SHA at dispatch to repeat a run with the same exporter. Both seed files come from `master:TaohSongSuggest/Configuration/InitialData/RankedCatalog` in SmartSongSuggest. The client reads `SongLibrary.meta` and `SongLibrary.json` from that same directory.
+The [ranked catalog workflow](https://github.com/Knoot/SmartSongSuggest/actions/workflows/ranked-catalog.yml) runs in `Knoot/SmartSongSuggest`. Its read-only verification job checks out `Knoot/SongSuggestCore:master` by default and records the resolved commit in the run summary and in `core-commit.txt` alongside the review artifact. Supply that full SHA at dispatch to repeat a run with the same exporter.
+
+Scheduled runs publish daily at 22:37 UTC, using a full export on the first day of each month and an incremental export on other days. Manual runs publish when `publish` is selected. Only the publication job has write access. It commits a changed `SongLibrary.meta` and `SongLibrary.json` together to `master:TaohSongSuggest/Configuration/InitialData/RankedCatalog`, which supplies both the next export's seed and the client's downloads. It verifies both public files even when the export is unchanged.
 
 ## Legacy BeatSaver metadata command
 
