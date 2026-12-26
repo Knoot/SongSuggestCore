@@ -3,6 +3,7 @@ using PlayerScores;
 using Settings;
 using SongLibraryNS;
 using SongSuggestNS;
+using WebDownloading;
 
 internal static class PlayedScoreOwnershipTests
 {
@@ -10,27 +11,17 @@ internal static class PlayedScoreOwnershipTests
     {
         CheckFirstScore("A", check);
         CheckFirstScore("-1", check);
+        foreach (bool recordLocal in new[] { false, true })
+        {
+            CheckCorruptLocal(recordLocal, check);
+            CheckLockedExternalCaches(recordLocal, check);
+        }
     }
 
     private static void CheckFirstScore(string initialPlayer, Action<bool, string> check)
     {
-        var root = Directory.CreateTempSubdirectory("SongSuggestCore-ownership-");
-        SongSuggest? core = null;
-        try
+        WithCore(initialPlayer, (core, paths, _) =>
         {
-            var paths = new FilePathSettings(root.FullName);
-            core = new SongSuggest(new CoreSettings
-            {
-                FilePathSettings = paths,
-                UserID = initialPlayer,
-                UseScoreSaberLeaderboard = false,
-                UpdateScoreSaberLeaderboard = false,
-                UseAccSaberLeaderboard = false,
-                UpdateAccSaberLeaderboard = false,
-                UseBeatLeaderLeaderboard = false,
-                UpdateBeatLeaderLeaderboard = false,
-                ValidateCacheFilesOnInitialize = false
-            });
             var previousPlayer = core.activePlayer;
             var previousSong = core.songLibrary.GetID("Standard", "Expert", new string('A', 40));
             var playedSong = core.songLibrary.GetID("Standard", "Expert", new string('B', 40));
@@ -79,6 +70,120 @@ internal static class PlayedScoreOwnershipTests
             check(!playerB.Contains(sessionOnlySong, ScoreLocation.LocalScores) &&
                 core.fileHandler.LoadScoreCollection("LocalB").PlayerScores.Count == 2, "Session-only score was written to Local");
             Console.WriteLine($"PASS score ownership {initialPlayer} -> B before generation and unavailable platform ID");
+        });
+    }
+
+    private static void CheckCorruptLocal(bool recordLocal, Action<bool, string> check)
+    {
+        WithCore("A", (core, paths, log) =>
+        {
+            var played = core.songLibrary.GetID("Standard", "Expert", new string('B', 40));
+            var recoveryPlay = core.songLibrary.GetID("Standard", "Expert", new string('C', 40));
+            string localPath = Path.Combine(paths.activePlayerDataPath, "LocalB.json");
+            string legacyPath = Path.Combine(paths.activePlayerDataPath, "Local Scores.json");
+            byte[] original = System.Text.Encoding.UTF8.GetBytes(recordLocal ? """{"PlayerScores":[null]}""" : "[broken");
+            File.WriteAllBytes(localPath, original);
+            File.WriteAllText(legacyPath, "[]");
+
+            check(core.TryRecordPlayedScore("B", played, 0.95, "", recordLocal), "Invalid Local history blocked the Session score");
+            var player = core.activePlayer;
+            check(player.PlayerID == "B" && player.Contains(played, ScoreLocation.SessionScores) &&
+                !player.Contains(played, ScoreLocation.LocalScores), "Invalid Local history did not isolate the Session score");
+            check(File.ReadAllBytes(localPath).SequenceEqual(original), "Recording overwrote unreadable Local history");
+            check(log.ToString().Contains("Local writes are blocked") == recordLocal, "Session-only recording opened Local or Local recording failed silently");
+
+            Generate(core);
+            check(ReferenceEquals(player, core.activePlayer) && player.Contains(played, ScoreLocation.SessionScores), "Generation lost B's Session score");
+            check(File.ReadAllBytes(localPath).SequenceEqual(original) && File.Exists(legacyPath), "Generation overwrote unreadable Local history or deleted its legacy input");
+
+            core.fileHandler.SaveScoreCollection(new ScoreCollection
+            {
+                PlayerScores = new List<PlayerScore> { new() { SongID = played.GetSong().internalID, Accuracy = 0.91 } }
+            }, "LocalB");
+            check(core.TryRecordPlayedScore("B", recoveryPlay, 0.97, "", recordLocal: true), "Recording did not resume after Local recovery");
+            var recovered = core.fileHandler.LoadScoreCollection("LocalB").PlayerScores;
+            check(recovered.Count == 2 && recovered.Any(score => score.SongID == played.GetSong().internalID && score.Accuracy == 0.91) &&
+                recovered.Any(score => score.SongID == recoveryPlay.GetSong().internalID && score.Accuracy == 0.97),
+                "Recording after recovery did not retain restored history or persisted the rejected Local score");
+            Console.WriteLine($"PASS corrupt Local protection and recovery (recordLocal={recordLocal})");
+        });
+    }
+
+    private static void CheckLockedExternalCaches(bool recordLocal, Action<bool, string> check)
+    {
+        WithCore("A", (core, paths, _) =>
+        {
+            var played = core.songLibrary.GetID("Standard", "Expert", new string('C', 40));
+            var cached = core.songLibrary.GetID("Standard", "Expert", new string('D', 40));
+            var scores = new ScoreCollection
+            {
+                PlayerScores = new List<PlayerScore> { new() { SongID = cached.GetSong().internalID, Accuracy = 0.9 } }
+            };
+            scores.ScoresMeta.DataVersion = core.filesMeta.top10kVersion;
+            core.fileHandler.SaveScoreCollection(scores, "SSC");
+            core.fileHandler.SaveScoreCollection(scores, "BLC");
+
+            using (File.Open(Path.Combine(paths.activePlayerDataPath, "SSC.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (File.Open(Path.Combine(paths.activePlayerDataPath, "BLC.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                check(core.TryRecordPlayedScore("C", played, 0.95, "", recordLocal), "Locked external caches blocked the new profile's recording");
+            }
+            var player = core.activePlayer;
+            check(player.PlayerID == "C" && player.Contains(played, ScoreLocation.SessionScores), "The result was not recorded in Session C");
+            check(File.Exists(Path.Combine(paths.activePlayerDataPath, "LocalC.json")) == recordLocal &&
+                player.Contains(played, ScoreLocation.LocalScores) == recordLocal, "Local persistence did not respect recordLocal");
+            check(!player.Contains(cached, ScoreLocation.ScoreSaber) && !player.Contains(cached, ScoreLocation.BeatLeader),
+                "Recording inspected external score caches");
+
+            core.CoreSettings.UseScoreSaberLeaderboard = true;
+            core.CoreSettings.UseBeatLeaderLeaderboard = true;
+            core.webDownloader = new UnavailableScoreSaber();
+            Generate(core);
+            check(ReferenceEquals(player, core.activePlayer) && player.Contains(played, ScoreLocation.SessionScores), "Loading external scores discarded Session C");
+            check(player.Contains(cached, ScoreLocation.ScoreSaber) && player.Contains(cached, ScoreLocation.BeatLeader),
+                "First generation did not load both unlocked external caches");
+            Console.WriteLine($"PASS locked external caches and first generation (recordLocal={recordLocal})");
+        });
+    }
+
+    private static void Generate(SongSuggest core)
+    {
+        core.GenerateSongSuggestions(new SongSuggestSettings
+        {
+            PlayerID = core.activePlayerID,
+            Leaderboard = LeaderboardType.ScoreSaber,
+            PlaylistSettings = new PlaylistSettings { fileName = "ownership" }
+        });
+    }
+
+    private sealed class UnavailableScoreSaber : WebDownloader
+    {
+        public override ScoreSabersJson.PlayerScoreCollection GetScoreSaberPlayerScores(string playerID, string sorting, int count, int page)
+            => null!;
+    }
+
+    private static void WithCore(string initialPlayer, Action<SongSuggest, FilePathSettings, StringWriter> run)
+    {
+        var root = Directory.CreateTempSubdirectory("SongSuggestCore-ownership-");
+        SongSuggest? core = null;
+        using var log = new StringWriter();
+        try
+        {
+            var paths = new FilePathSettings(root.FullName);
+            core = new SongSuggest(new CoreSettings
+            {
+                FilePathSettings = paths,
+                UserID = initialPlayer,
+                Log = log,
+                UseScoreSaberLeaderboard = false,
+                UpdateScoreSaberLeaderboard = false,
+                UseAccSaberLeaderboard = false,
+                UpdateAccSaberLeaderboard = false,
+                UseBeatLeaderLeaderboard = false,
+                UpdateBeatLeaderLeaderboard = false,
+                ValidateCacheFilesOnInitialize = false
+            });
+            run(core, paths, log);
         }
         finally
         {

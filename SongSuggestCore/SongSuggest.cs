@@ -182,11 +182,7 @@ namespace SongSuggestNS
             if (CoreSettings.UseBeatLeaderLeaderboard) LoadBeatLeaderLeaderBoard();
 
             status = "Preparing Players Song History";
-            //Creates an empty active player object
             activePlayer = new ActivePlayer(activePlayerID, this);
-            //Load player if assigned
-            if (activePlayerID != "-1") activePlayer.Load();
-            //update the assigned playerID
             RefreshActivePlayer();
 
 
@@ -373,14 +369,14 @@ namespace SongSuggestNS
             }
         }
 
-        // The game supplies the owner of the completed play. This path only uses disk caches.
+        // The game supplies the owner of the completed play. Only a Local write needs file access.
         public bool TryRecordPlayedScore(string playerID, SongID songID, double accuracy, string modifiers, bool recordLocal)
         {
             if (string.IsNullOrWhiteSpace(playerID) || playerID == "-1") return false;
 
             lock (operationLock)
             {
-                BindActivePlayer(playerID, clearOutdatedScores: false);
+                BindActivePlayer(playerID);
                 CoreSettings.UserID = playerID;
 
                 sessionScores.AddScore(songID, accuracy, modifiers);
@@ -389,12 +385,11 @@ namespace SongSuggestNS
             }
         }
 
-        private void BindActivePlayer(string playerID, bool clearOutdatedScores)
+        private void BindActivePlayer(string playerID)
         {
-            if (activePlayer?.PlayerID == playerID) return;
+            if (activePlayer != null && activePlayer.PlayerID == playerID) return;
 
             var player = new ActivePlayer(playerID, this);
-            player.Load(clearOutdatedScores);
             SetActiveLocations(player);
             activePlayer = player;
         }
@@ -406,10 +401,10 @@ namespace SongSuggestNS
             {
                 if (activePlayerID == "-1") return;
 
-                BindActivePlayer(activePlayerID, clearOutdatedScores: true);
+                BindActivePlayer(activePlayerID);
 
                 // Import the legacy local cache after resolving the player.
-                if (File.Exists(fileHandler.filePathSettings.activePlayerDataPath + "Local Scores.json"))
+                if (localScores.EnsureLoaded() && File.Exists(fileHandler.filePathSettings.activePlayerDataPath + "Local Scores.json"))
                     localScores.ImportOldLocalScores();
 
                 SetActiveLocations(activePlayer);

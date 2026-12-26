@@ -20,6 +20,7 @@ namespace PlayerScores
 
         //Standard Storage for load/save
         private ScoreCollection scoreCollection = new ScoreCollection();
+        private bool loaded;
         public IEnumerable<PlayerScore> GetBeatLeaderScores(SongID id) => groupedScores.TryGetValue(id, out var records) ? records : Enumerable.Empty<PlayerScore>();
         public bool BeatLeaderScoresCurrent => true;
 
@@ -34,6 +35,8 @@ namespace PlayerScores
         //(avoids having to recreate the full list for scoreCollection save every time a score is set).
         public void AddScore(SongID songID, double accuracy, string modifiers)
         {
+            if (!EnsureLoaded()) return;
+
             Song song = songID.GetSong();
             PlayerScore score = new PlayerScore()
             {
@@ -46,7 +49,7 @@ namespace PlayerScores
             };
 
             //Adds the score to the grouped dataset
-            AddToGroupedScores(score);
+            AddToGroupedScores(groupedScores, score);
 
             //We add the score to scoreCollection, and mark that we have updated our records.
             scoreCollection.PlayerScores.Add(score);
@@ -57,14 +60,13 @@ namespace PlayerScores
         }
 
         //Lookup sorted scores, generated from load and added scores during the session, as this is based on scoreCollection, which is master additions to these do not modify updated.
-        private void AddToGroupedScores(PlayerScore score)
+        private static void AddToGroupedScores(Dictionary<SongID, List<PlayerScore>> groups, PlayerScore score)
         {
-            //Add the score to both groupedScores and scoreCollection
-            var songID = SongSuggest.MainInstance.songLibrary.UpsertInternalIDString(score.SongID);
-            List<PlayerScore> scores;
+            var songID = SongSuggest.MainInstance.songLibrary.UpsertInternalIDString(score?.SongID);
+            if (songID is null) throw new InvalidDataException("Local score history contains an invalid song ID.");
 
             //Either assign scores a known songID link, or create a new grouping and assign it to scores and dictionary
-            if (!groupedScores.TryGetValue(songID, out scores)) groupedScores.Add(songID, scores = new List<PlayerScore>());
+            if (!groups.TryGetValue(songID, out var scores)) groups.Add(songID, scores = new List<PlayerScore>());
 
             //Add the score to the List grouping.
             scores.Add(score);
@@ -72,22 +74,36 @@ namespace PlayerScores
 
         public void Load()
         {
-            //Load data.
-            scoreCollection = songSuggest.fileHandler.LoadScoreCollection($"Local{ActivePlayer.PlayerID}");
+            loaded = false;
+            EnsureLoaded();
+        }
 
-            //Clear current stored data (replace with load)
-            groupedScores.Clear();
-
-            //Loop each score.
-            foreach (var score in scoreCollection.PlayerScores)
+        internal bool EnsureLoaded()
+        {
+            if (loaded) return true;
+            try
             {
-                AddToGroupedScores(score);
+                var collection = songSuggest.fileHandler.LoadScoreCollection($"Local{ActivePlayer.PlayerID}");
+                var groups = new Dictionary<SongID, List<PlayerScore>>();
+                foreach (var score in collection.PlayerScores) AddToGroupedScores(groups, score);
+
+                scoreCollection = collection;
+                groupedScores = groups;
+                loaded = true;
+                updated = false;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            {
+                songSuggest.log?.WriteLine($"Local score history could not be read. Local writes are blocked until it can be loaded: {ex.Message}");
+                return false;
             }
         }
 
         public void Save()
         {
-            if (!updated) return;
+            if (!loaded || !updated) return;
             songSuggest.log?.WriteLine($"Saving Local Scores");
             scoreCollection.PlayerScores = scoreCollection.PlayerScores.OrderBy(c => c.SongName).ToList();
             songSuggest.fileHandler.SaveScoreCollection(scoreCollection, $"Local{ActivePlayer.PlayerID}");
@@ -201,6 +217,8 @@ namespace PlayerScores
         //Convert and Add old LocalScores
         public void ImportOldLocalScores()
         {
+            if (!EnsureLoaded()) return;
+
             var scores = songSuggest.fileHandler.LoadOldLocalScores();
 
             foreach (var score in scores)
@@ -214,7 +232,7 @@ namespace PlayerScores
                 score.SongName = song.name;
 
                 //Adds the score to the grouped dataset
-                AddToGroupedScores(score);
+                AddToGroupedScores(groupedScores, score);
 
                 //We add the score to scoreCollection, and mark that we have updated our records.
                 scoreCollection.PlayerScores.Add(score);

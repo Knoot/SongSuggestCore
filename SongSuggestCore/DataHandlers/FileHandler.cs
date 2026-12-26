@@ -101,6 +101,8 @@ namespace FileHandling
         {
             bool scoreSaberCache = filename.StartsWith("SS", StringComparison.Ordinal);
             string path = filePathSettings.activePlayerDataPath + $"{filename}.json";
+            if (filename.StartsWith("Local", StringComparison.Ordinal)) return ReadLocalScoreCollection(path);
+
             if (!File.Exists(path))
             {
                 if (scoreSaberCache) return new ScoreCollection();
@@ -128,6 +130,19 @@ namespace FileHandling
                 SaveScoreCollection(new ScoreCollection(), filename);
                 return new ScoreCollection();
             }
+        }
+
+        private ScoreCollection ReadLocalScoreCollection(string path)
+        {
+            string json;
+            try { json = File.ReadAllText(path); }
+            catch (FileNotFoundException) { return new ScoreCollection(); }
+
+            var document = JObject.Parse(json);
+            if (!(document.GetValue(nameof(ScoreCollection.PlayerScores), StringComparison.OrdinalIgnoreCase) is JArray))
+                throw new InvalidDataException("Local score history must contain a PlayerScores array.");
+
+            return document.ToObject<ScoreCollection>(JsonSerializer.Create(serializerSettings));
         }
 
         //Save Players Cached Scores

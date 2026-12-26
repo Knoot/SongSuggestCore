@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
+using System.IO;
 using System.Linq;
 using Actions;
+using Newtonsoft.Json;
 using PlayerScores;
 using SongLibraryNS;
 using SongSuggestNS;
@@ -15,6 +17,7 @@ namespace ActivePlayerData
         internal SongSuggest songSuggest;
         internal string PlayerID { get; } = "-1";
         private Dictionary<ScoreLocation, IPlayerScores> scores = new Dictionary<ScoreLocation, IPlayerScores>();
+        private readonly HashSet<ScoreLocation> loadedScoreLocations = new HashSet<ScoreLocation>();
 
         //songSuggest is used for links to which dataset to use, does not mean this is the ActivePlayer stored in that songSuggest. (e.g. 2nd players data in snipeSuggest)
         public ActivePlayer(string playerID, SongSuggest songSuggest)
@@ -28,20 +31,21 @@ namespace ActivePlayerData
         }
 
         //Loads all the cached data on the active player, and clears any that is outdated.
-        public void Load() => Load(clearOutdatedScores: true);
-
-        internal void Load(bool clearOutdatedScores)
+        public void Load()
         {
             if (PlayerID == "-1") return;
 
-            //Load the data on the PlayerID related to this object.
-            foreach (IPlayerScores playerScores in scores.Values)
-            {
-                playerScores.Load();
-                if (clearOutdatedScores) playerScores.ClearIfOutdated();
-            }
+            foreach (var location in scores.Keys) LoadScoreLocation(location);
 
             CachedRankings.Clear();
+        }
+
+        private void LoadScoreLocation(ScoreLocation location)
+        {
+            var source = scores[location];
+            source.Load();
+            source.ClearIfOutdated();
+            loadedScoreLocations.Add(location);
         }
 
         //Saves all cached data.
@@ -59,6 +63,18 @@ namespace ActivePlayerData
             songSuggest.log?.WriteLine($"Starting Refresh of {ActiveScoreLocations.Count}");
             foreach (var location in ActiveScoreLocations)
             {
+                // Load external caches on first use without reloading Session.
+                if ((location == ScoreLocation.ScoreSaber || location == ScoreLocation.BeatLeader) &&
+                    !loadedScoreLocations.Contains(location))
+                {
+                    try { LoadScoreLocation(location); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+                    {
+                        songSuggest.log?.WriteLine($"Could not load {location} score cache: {ex.Message}");
+                        continue;
+                    }
+                }
+
                 songSuggest.log?.WriteLine($"Refreshing: {location}");
                 scores[location].Refresh();
                 songSuggest.log?.WriteLine($"Done refreshing: {location}");
